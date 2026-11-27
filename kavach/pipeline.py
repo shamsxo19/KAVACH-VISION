@@ -1,11 +1,11 @@
 import time
 import os
-from zenora.audit.trail import AuditLogger
-from zenora.core.data_integrity import DataIntegrityChecker
-from zenora.core.model_integrity import ModelIntegrityAssessor
-from zenora.core.inference_provenance import ProvenanceTracker
-from zenora.core.distribution_shift import DistributionShiftAnalyzer
-from zenora.core.risk import RiskEngine
+from kavach.audit.trail import AuditLogger
+from kavach.core.data_integrity import DataIntegrityChecker
+from kavach.core.model_integrity import ModelIntegrityAssessor
+from kavach.core.inference_provenance import ProvenanceTracker
+from kavach.core.distribution_shift import DistributionShiftAnalyzer
+from kavach.core.risk import RiskEngine
 
 def run_pipeline(
     dataset_path, 

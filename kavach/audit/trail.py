@@ -1,8 +1,8 @@
 import json
 import os
 import copy
-from datetime import datetime
-from zenora.crypto.engine import CryptoEngine
+from datetime import datetime, timezone
+from kavach.crypto.engine import CryptoEngine
 
 class AuditLogger:
     def __init__(self, log_dir="logs", chain_file="audit_chain.jsonl"):
@@ -44,7 +44,7 @@ class AuditLogger:
 
         entry = {
             "sequence": sequence,
-            "timestamp": datetime.utcnow().isoformat() + "Z",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "type": event_type,
             "actor": actor,
             "asset": asset_id,

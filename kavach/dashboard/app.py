@@ -7,10 +7,10 @@ import json
 # Add the root project directory to sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
 
-from zenora.pipeline import run_pipeline
-from zenora.audit.trail import AuditLogger
-from zenora.core.inference_provenance import ProvenanceTracker
-from zenora.reports.generator import ReportGenerator
+from kavach.pipeline import run_pipeline
+from kavach.audit.trail import AuditLogger
+from kavach.core.inference_provenance import ProvenanceTracker
+from kavach.reports.generator import ReportGenerator
 
 app = Flask(__name__)
 CORS(app)

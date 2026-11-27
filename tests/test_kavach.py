@@ -1,9 +1,9 @@
 import os
 import json
 import pytest
-from zenora.crypto.engine import CryptoEngine
-from zenora.audit.trail import AuditLogger
-from zenora.core.inference_provenance import ProvenanceTracker
+from kavach.crypto.engine import CryptoEngine
+from kavach.audit.trail import AuditLogger
+from kavach.core.inference_provenance import ProvenanceTracker
 
 def test_crypto_engine_signatures():
     data = {"hello": "world", "timestamp": 12345}
@@ -14,15 +14,15 @@ def test_crypto_engine_signatures():
     tampered = {"hello": "world", "timestamp": 12346}
     assert CryptoEngine.verify_signature(tampered, signature) == False
 
-def test_crypto_engine_digest():
-    with open("test_file.txt", "w") as f:
+def test_crypto_engine_digest(tmp_path):
+    with open(str(tmp_path / "test_file.txt"), "w") as f:
         f.write("KAVACH-VISION")
-    digest = CryptoEngine.compute_digest("test_file.txt")
+    digest = CryptoEngine.compute_digest(str(tmp_path / "test_file.txt"))
     assert digest is not None
-    os.remove("test_file.txt")
+    os.remove(str(tmp_path / "test_file.txt"))
 
-def test_audit_chain_valid():
-    logger = AuditLogger(log_dir="test_logs", chain_file="test_chain.jsonl")
+def test_audit_chain_valid(tmp_path):
+    logger = AuditLogger(log_dir=str(tmp_path), chain_file="test_chain.jsonl")
     if os.path.exists(logger.log_file):
         os.remove(logger.log_file)
         
@@ -32,8 +32,8 @@ def test_audit_chain_valid():
     res = logger.verify_chain()
     assert res["status"] == "VALID"
     
-def test_audit_chain_tampered():
-    logger = AuditLogger(log_dir="test_logs", chain_file="test_chain_tamp.jsonl")
+def test_audit_chain_tampered(tmp_path):
+    logger = AuditLogger(log_dir=str(tmp_path), chain_file="test_chain_tamp.jsonl")
     if os.path.exists(logger.log_file):
         os.remove(logger.log_file)
         
@@ -52,18 +52,18 @@ def test_audit_chain_tampered():
     res = logger.verify_chain()
     assert res["status"] == "INVALID"
     
-def test_provenance_tracker():
-    logger = AuditLogger(log_dir="test_logs", chain_file="prov_audit.jsonl")
+def test_provenance_tracker(tmp_path):
+    logger = AuditLogger(log_dir=str(tmp_path), chain_file="prov_audit.jsonl")
     tracker = ProvenanceTracker(logger, chain_file="test_prov.jsonl")
     
     if os.path.exists(tracker.chain_file):
         os.remove(tracker.chain_file)
         
-    with open("dummy_img.jpg", "w") as f: f.write("img")
-    with open("dummy_mod.pt", "w") as f: f.write("mod")
+    with open(str(tmp_path / "dummy_img.jpg"), "w") as f: f.write("img")
+    with open(str(tmp_path / "dummy_mod.pt"), "w") as f: f.write("mod")
     
     record = tracker.create_provenance_record(
-        "dummy_img.jpg", "dummy_mod.pt", {"out": "ok"}
+        str(tmp_path / "dummy_img.jpg"), str(tmp_path / "dummy_mod.pt"), {"out": "ok"}
     )
     
     assert record is not None
@@ -73,5 +73,5 @@ def test_provenance_tracker():
     record["output_data"] = {"out": "hacked"}
     assert tracker.verify_provenance_record(record)["valid"] == False
     
-    os.remove("dummy_img.jpg")
-    os.remove("dummy_mod.pt")
+    os.remove(str(tmp_path / "dummy_img.jpg"))
+    os.remove(str(tmp_path / "dummy_mod.pt"))

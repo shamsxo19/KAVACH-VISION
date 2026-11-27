@@ -1,12 +1,12 @@
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 
 class ReportGenerator:
     @staticmethod
     def generate_json_report(report_data):
         report = {
             "metadata": {
-                "generated_at": datetime.utcnow().isoformat() + "Z",
+                "generated_at": datetime.now(timezone.utc).isoformat(),
                 "framework": "KAVACH-VISION Integrity Assurance System",
                 "version": "2.0.0",
                 "reproducibility": "Fully deterministic offline execution",
@@ -47,7 +47,7 @@ class ReportGenerator:
         </head>
         <body>
             <h1>KAVACH-VISION Executive Assurance Report</h1>
-            <p><strong>Generated At:</strong> {datetime.utcnow().isoformat()}Z</p>
+            <p><strong>Generated At:</strong> {datetime.now(timezone.utc).isoformat()}</p>
             <hr>
             
             <h2>1. Executive Summary & Risk Evaluation</h2>
@@ -60,8 +60,8 @@ class ReportGenerator:
         for f in report_data.get('risk_evaluation', {}).get('findings', []):
             sev_class = f.get('severity', 'info').lower()
             html += f"<div class='finding {sev_class}'>"
-            html += f"<strong>[{f.get('severity').upper()}] {f.get('category').upper()}: {f.get('issue')}</strong><br>"
-            html += f"<strong>Asset:</strong> {f.get('affected_asset')}<br>"
+            html += f"<strong>[{f.get('severity').upper()}] {f.get('category').upper()}: {f.get('reason')}</strong><br>"
+            html += f"<strong>Asset:</strong> {f.get('asset')}<br>"
             html += f"<strong>Evidence:</strong> {f.get('evidence')}<br>"
             html += f"<strong>Confidence:</strong> {f.get('confidence')}<br>"
             html += f"<strong>Disposition:</strong> {f.get('recommended_disposition')}<br>"

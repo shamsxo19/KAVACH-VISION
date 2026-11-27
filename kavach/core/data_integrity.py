@@ -4,8 +4,8 @@ from PIL import Image
 import imagehash
 import json
 import numpy as np
-from zenora.crypto.engine import CryptoEngine
-from zenora.ingest.parsers import DatasetParser
+from kavach.crypto.engine import CryptoEngine
+from kavach.ingest.parsers import DatasetParser
 
 class DataIntegrityChecker:
     def __init__(self, audit_logger):

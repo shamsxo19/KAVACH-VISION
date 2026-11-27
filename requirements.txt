@@ -1,38 +1,29 @@
-# KAVACH-VISION - Trustworthy CV Integrity Assurance Framework
-# All dependencies are offline-installable (no cloud APIs)
+# KAVACH-VISION - all dependencies are offline-installable (no cloud APIs at runtime).
+# For an air-gapped machine:  pip download -r requirements.txt -d wheels/   (on a connected machine)
+#                             pip install --no-index --find-links wheels/ -r requirements.txt
 
-# Core ML/CV
+# Core ML / CV
 torch>=2.0.0
-torchvision>=0.15.0
 onnx>=1.14.0
 onnxruntime>=1.15.0
-opencv-python-headless>=4.8.0
-Pillow>=10.0.0
-scikit-learn>=1.3.0
-scipy>=1.11.0
-
-# Data Processing
 numpy>=1.24.0
-pandas>=2.0.0
+scipy>=1.11.0
+scikit-learn>=1.3.0
+Pillow>=10.0.0
+imagehash>=4.3.0
 
-# Cryptography
+# Schema / crypto
+pydantic>=2.5.0
+jsonschema>=4.0.0
 cryptography>=41.0.0
 
-# Web Dashboard
+# Dashboard
 flask>=3.0.0
 flask-cors>=4.0.0
 
-# CLI
-click>=8.1.0
-
-# Report Generation
+# Reports (PDF is optional; HTML/JSON work without it)
 jinja2>=3.1.0
 weasyprint>=60.0
-
-# Utilities
-tqdm>=4.65.0
-pyyaml>=6.0
-imagehash>=4.3.0
 
 # Testing
 pytest>=7.0.0

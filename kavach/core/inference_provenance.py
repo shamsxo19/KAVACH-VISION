@@ -2,8 +2,8 @@ import os
 import time
 import json
 import uuid
-from datetime import datetime
-from zenora.crypto.engine import CryptoEngine
+from datetime import datetime, timezone
+from kavach.crypto.engine import CryptoEngine
 
 class ProvenanceTracker:
     def __init__(self, audit_logger, chain_file="provenance_chain.jsonl"):
@@ -60,7 +60,7 @@ class ProvenanceTracker:
 
         record = {
             "sequence": sequence,
-            "timestamp": datetime.utcnow().isoformat() + "Z",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "nonce": nonce,
             "image_path": os.path.basename(image_path),
             "input_hash": image_digest,

@@ -1,0 +1,393 @@
+{
+  "$defs": {
+    "AccessLevel": {
+      "description": "How much of a model the assessor could see.",
+      "enum": [
+        "white_box",
+        "grey_box",
+        "black_box",
+        "none"
+      ],
+      "title": "AccessLevel",
+      "type": "string"
+    },
+    "Asset": {
+      "properties": {
+        "type": {
+          "$ref": "#/$defs/AssetType"
+        },
+        "id": {
+          "description": "File name, contributor id, record sequence, etc.",
+          "title": "Id",
+          "type": "string"
+        },
+        "digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "SHA-256 of the asset when it is a file",
+          "title": "Digest"
+        }
+      },
+      "required": [
+        "type",
+        "id"
+      ],
+      "title": "Asset",
+      "type": "object"
+    },
+    "AssetType": {
+      "enum": [
+        "sample",
+        "contributor",
+        "dataset",
+        "model",
+        "inference_record",
+        "image_batch"
+      ],
+      "title": "AssetType",
+      "type": "string"
+    },
+    "CapabilityStatus": {
+      "description": "Whether a check ran, and under which assumptions.",
+      "properties": {
+        "capability": {
+          "title": "Capability",
+          "type": "string"
+        },
+        "status": {
+          "description": "ran | unavailable | skipped | error",
+          "title": "Status",
+          "type": "string"
+        },
+        "access_level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AccessLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "detail": {
+          "default": "",
+          "title": "Detail",
+          "type": "string"
+        }
+      },
+      "required": [
+        "capability",
+        "status"
+      ],
+      "title": "CapabilityStatus",
+      "type": "object"
+    },
+    "CoverageStatement": {
+      "properties": {
+        "supported_attacks": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Supported Attacks",
+          "type": "array"
+        },
+        "assumptions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Assumptions",
+          "type": "array"
+        },
+        "known_limitations": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Known Limitations",
+          "type": "array"
+        },
+        "unsupported": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Unsupported",
+          "type": "array"
+        }
+      },
+      "required": [
+        "supported_attacks",
+        "assumptions",
+        "known_limitations",
+        "unsupported"
+      ],
+      "title": "CoverageStatement",
+      "type": "object"
+    },
+    "Disposition": {
+      "enum": [
+        "ACCEPT",
+        "REVIEW",
+        "QUARANTINE"
+      ],
+      "title": "Disposition",
+      "type": "string"
+    },
+    "Evidence": {
+      "properties": {
+        "summary": {
+          "description": "One-line human-readable statement of the evidence",
+          "title": "Summary",
+          "type": "string"
+        },
+        "metrics": {
+          "additionalProperties": true,
+          "description": "Raw numbers behind the finding",
+          "title": "Metrics",
+          "type": "object"
+        },
+        "related_assets": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Related Assets",
+          "type": "array"
+        }
+      },
+      "required": [
+        "summary"
+      ],
+      "title": "Evidence",
+      "type": "object"
+    },
+    "Finding": {
+      "properties": {
+        "finding_id": {
+          "title": "Finding Id",
+          "type": "string"
+        },
+        "module": {
+          "$ref": "#/$defs/Module"
+        },
+        "category": {
+          "description": "Attack / anomaly class, e.g. label_flip, backdoor_trigger",
+          "title": "Category",
+          "type": "string"
+        },
+        "title": {
+          "description": "Short headline",
+          "title": "Title",
+          "type": "string"
+        },
+        "reason": {
+          "description": "Human-readable explanation of why this was flagged",
+          "title": "Reason",
+          "type": "string"
+        },
+        "asset": {
+          "$ref": "#/$defs/Asset"
+        },
+        "evidence": {
+          "$ref": "#/$defs/Evidence"
+        },
+        "severity": {
+          "$ref": "#/$defs/Severity"
+        },
+        "confidence": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Confidence",
+          "type": "number"
+        },
+        "disposition": {
+          "$ref": "#/$defs/Disposition"
+        },
+        "access_level": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AccessLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "method": {
+          "description": "Detection technique used",
+          "title": "Method",
+          "type": "string"
+        },
+        "limitations": {
+          "default": "",
+          "title": "Limitations",
+          "type": "string"
+        }
+      },
+      "required": [
+        "finding_id",
+        "module",
+        "category",
+        "title",
+        "reason",
+        "asset",
+        "evidence",
+        "severity",
+        "confidence",
+        "disposition",
+        "method"
+      ],
+      "title": "Finding",
+      "type": "object"
+    },
+    "Module": {
+      "enum": [
+        "data_integrity",
+        "model_integrity",
+        "inference_provenance",
+        "distribution_shift",
+        "governance"
+      ],
+      "title": "Module",
+      "type": "string"
+    },
+    "Severity": {
+      "enum": [
+        "CRITICAL",
+        "HIGH",
+        "MEDIUM",
+        "LOW",
+        "INFO"
+      ],
+      "title": "Severity",
+      "type": "string"
+    },
+    "SourceRisk": {
+      "properties": {
+        "contributor": {
+          "title": "Contributor",
+          "type": "string"
+        },
+        "samples": {
+          "title": "Samples",
+          "type": "integer"
+        },
+        "flagged_samples": {
+          "title": "Flagged Samples",
+          "type": "integer"
+        },
+        "risk_score": {
+          "maximum": 1.0,
+          "minimum": 0.0,
+          "title": "Risk Score",
+          "type": "number"
+        },
+        "disposition": {
+          "$ref": "#/$defs/Disposition"
+        },
+        "breakdown": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Breakdown",
+          "type": "object"
+        }
+      },
+      "required": [
+        "contributor",
+        "samples",
+        "flagged_samples",
+        "risk_score",
+        "disposition"
+      ],
+      "title": "SourceRisk",
+      "type": "object"
+    }
+  },
+  "properties": {
+    "schema_version": {
+      "default": "2.0.0",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "report_id": {
+      "title": "Report Id",
+      "type": "string"
+    },
+    "generated_at": {
+      "title": "Generated At",
+      "type": "string"
+    },
+    "framework": {
+      "default": "KAVACH-VISION",
+      "title": "Framework",
+      "type": "string"
+    },
+    "inputs": {
+      "additionalProperties": true,
+      "description": "Assessed assets and their digests",
+      "title": "Inputs",
+      "type": "object"
+    },
+    "overall_disposition": {
+      "$ref": "#/$defs/Disposition"
+    },
+    "overall_risk_score": {
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Overall Risk Score",
+      "type": "number"
+    },
+    "capabilities": {
+      "items": {
+        "$ref": "#/$defs/CapabilityStatus"
+      },
+      "title": "Capabilities",
+      "type": "array"
+    },
+    "findings": {
+      "items": {
+        "$ref": "#/$defs/Finding"
+      },
+      "title": "Findings",
+      "type": "array"
+    },
+    "source_risk": {
+      "items": {
+        "$ref": "#/$defs/SourceRisk"
+      },
+      "title": "Source Risk",
+      "type": "array"
+    },
+    "module_summaries": {
+      "additionalProperties": true,
+      "title": "Module Summaries",
+      "type": "object"
+    },
+    "coverage": {
+      "$ref": "#/$defs/CoverageStatement"
+    },
+    "audit": {
+      "additionalProperties": true,
+      "description": "Audit-chain head hash, entries, signer key id",
+      "title": "Audit",
+      "type": "object"
+    }
+  },
+  "required": [
+    "report_id",
+    "overall_disposition",
+    "overall_risk_score",
+    "capabilities",
+    "findings",
+    "coverage"
+  ],
+  "title": "AssuranceReport",
+  "type": "object"
+}

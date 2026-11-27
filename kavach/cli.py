@@ -2,13 +2,12 @@ import argparse
 import sys
 import json
 import os
-from zenora.pipeline import run_pipeline
-from zenora.audit.trail import AuditLogger
-from zenora.core.inference_provenance import ProvenanceTracker
-from zenora.core.data_integrity import DataIntegrityChecker
-from zenora.core.model_integrity import ModelIntegrityAssessor
-from zenora.core.distribution_shift import DistributionShiftAnalyzer
-from zenora.demo.generators import generate_better_dataset, generate_dummy_model
+from kavach.pipeline import run_pipeline
+from kavach.audit.trail import AuditLogger
+from kavach.core.inference_provenance import ProvenanceTracker
+from kavach.core.data_integrity import DataIntegrityChecker
+from kavach.core.model_integrity import ModelIntegrityAssessor
+from kavach.core.distribution_shift import DistributionShiftAnalyzer
 
 def main():
     parser = argparse.ArgumentParser(description="KAVACH-VISION: Trustworthy Computer Vision Integrity Assurance")
@@ -42,15 +41,22 @@ def main():
     p_shift.add_argument('--reference-dataset', required=True)
     p_shift.add_argument('--operational-dataset', required=True)
 
-    # generate-demo
-    p_demo = subparsers.add_parser('generate-demo', help="Generate deterministic attack scenarios")
-    p_demo.add_argument('--outdir', default='demo_data')
+    # lab build
+    p_lab = subparsers.add_parser('lab', help="Reproducible attack lab (datasets, models, field batches)")
+    lab_sub = p_lab.add_subparsers(dest="lab_command", required=True)
+    p_lab_build = lab_sub.add_parser('build', help="Generate all lab artifacts with known ground truth")
+    p_lab_build.add_argument('--out', default='lab_data')
+    p_lab_build.add_argument('--seed', type=int, default=7)
+
+    # schema
+    p_schema = subparsers.add_parser('schema', help="Print the assurance-report JSON Schema")
+    p_schema.add_argument('--out', help="Write to file instead of stdout")
 
     args = parser.parse_args()
 
-    print("=" * 60)
-    print(" KAVACH-VISION - Computer Vision Integrity Assurance Framework ")
-    print("=" * 60)
+    print("=" * 60, file=sys.stderr)
+    print(" KAVACH-VISION - Computer Vision Integrity Assurance Framework ", file=sys.stderr)
+    print("=" * 60, file=sys.stderr)
 
     if args.command == 'run-pipeline':
         report = run_pipeline(args.dataset, args.model, args.operational_dataset, args.reference_model, args.inference_image)
@@ -85,13 +91,19 @@ def main():
         res = analyzer.evaluate_shift(args.reference_dataset, args.operational_dataset)
         print(json.dumps(res, indent=4))
 
-    elif args.command == 'generate-demo':
-        os.makedirs(args.outdir, exist_ok=True)
-        generate_better_dataset(f"{args.outdir}/clean_dataset", 50, False)
-        generate_dummy_model(f"{args.outdir}/clean_model.pt", False)
-        generate_better_dataset(f"{args.outdir}/poisoned_dataset", 50, True)
-        generate_dummy_model(f"{args.outdir}/backdoored_model.pt", True)
-        print(f"Generated demo artifacts in {args.outdir}")
+    elif args.command == 'lab':
+        from kavach.lab.build import build_lab
+        build_lab(args.out, seed=args.seed)
+
+    elif args.command == 'schema':
+        from kavach.schema import report_json_schema
+        text = json.dumps(report_json_schema(), indent=2)
+        if args.out:
+            with open(args.out, "w") as f:
+                f.write(text + "\n")
+            print(f"Schema written to {args.out}")
+        else:
+            print(text)
 
 if __name__ == "__main__":
     main()

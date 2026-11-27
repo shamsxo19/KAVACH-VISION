@@ -1,7 +1,7 @@
 import os
 import json
 import numpy as np
-from zenora.crypto.engine import CryptoEngine
+from kavach.crypto.engine import CryptoEngine
 
 class ModelIntegrityAssessor:
     def __init__(self, audit_logger):
@@ -42,9 +42,6 @@ class ModelIntegrityAssessor:
         """Extracts weights and performs SVD Spectral Analysis + Fingerprinting."""
         try:
             import torch
-            import matplotlib
-            matplotlib.use('Agg')
-            import matplotlib.pyplot as plt
             
             state_dict = torch.load(model_path, map_location='cpu', weights_only=True)
             
@@ -163,7 +160,7 @@ class ModelIntegrityAssessor:
                 payload=finding
             )
             
-        status = "review_required" if any(f["severity"] in ["critical", "high"] for f in findings) else "passed"
+        status = "review_required" if any(f["severity"].upper() in ("CRITICAL", "HIGH") for f in findings) else "passed"
         
         return {
             "model_identity": {

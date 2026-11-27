@@ -12,7 +12,7 @@ python -m pip install waitress
 
 # 2. Pre-Flight Checks
 Write-Host "`n[2/3] Performing Integrity Checks..." -ForegroundColor Yellow
-if (-Not (Test-Path "zenora/dashboard/app.py")) {
+if (-Not (Test-Path "kavach/dashboard/app.py")) {
     Write-Host "ERROR: app.py not found. Please run this script from the root project directory." -ForegroundColor Red
     exit 1
 }
@@ -24,4 +24,4 @@ Write-Host "The application is now running securely on 0.0.0.0:8080 (Accessible 
 Write-Host "Press CTRL+C to stop the server.`n" -ForegroundColor DarkGray
 
 $env:PYTHONPATH="."
-python -c "from waitress import serve; from zenora.dashboard.app import app; serve(app, host='0.0.0.0', port=8080)"
+python -c "from waitress import serve; from kavach.dashboard.app import app; serve(app, host='0.0.0.0', port=8080)"
