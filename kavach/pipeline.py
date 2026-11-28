@@ -1,3 +1,4 @@
+import sys
 import time
 import os
 from kavach.audit.trail import AuditLogger
@@ -17,13 +18,15 @@ def run_pipeline(
     infer_config=None,
     reference_battery_path=None,
     force_black_box=False,
+    trusted_model_path=None,
 ):
     logger = AuditLogger()
-    print("[*] Initializing KAVACH-VISION Assurance Pipeline...")
+    print("[*] Initializing KAVACH-VISION Assurance Pipeline...", file=sys.stderr)
     
     # 1. Training-Data Integrity
     data_checker = DataIntegrityChecker(logger)
-    data_report = data_checker.evaluate_dataset(dataset_path)
+    data_report = data_checker.evaluate_dataset(dataset_path, trusted_model_path or reference_model_path,
+                                                reference_battery_path, force_black_box=force_black_box)
     
     # 2. Model Integrity
     model_assessor = ModelIntegrityAssessor(logger)

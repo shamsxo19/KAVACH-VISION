@@ -297,6 +297,20 @@
           },
           "title": "Breakdown",
           "type": "object"
+        },
+        "attack_classes": {
+          "description": "Attack classes attributed to this source",
+          "items": {
+            "type": "string"
+          },
+          "title": "Attack Classes",
+          "type": "array"
+        },
+        "rates": {
+          "additionalProperties": true,
+          "description": "Per attack class: rate, credible interval, baseline and tolerance",
+          "title": "Rates",
+          "type": "object"
         }
       },
       "required": [

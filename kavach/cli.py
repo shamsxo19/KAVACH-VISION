@@ -21,6 +21,7 @@ def main():
     p_run.add_argument('--reference-model')
     p_run.add_argument('--reference-battery', help="Trusted labelled COCO/YOLO set for behavioural checks")
     p_run.add_argument('--inference-image')
+    p_run.add_argument('--trusted-model', help="Approved model for data-integrity embeddings (defaults to --reference-model)")
 
     # verify-audit
     p_audit = subparsers.add_parser('verify-audit', help="Verify cryptographically linked audit chain")
@@ -29,8 +30,13 @@ def main():
     p_prov = subparsers.add_parser('verify-provenance', help="Verify inference provenance chain")
 
     # scan-data
-    p_data = subparsers.add_parser('scan-data', help="Scan dataset integrity")
+    p_data = subparsers.add_parser('scan-data', help="Scan a contributed COCO/YOLO dataset (per-sample + per-source)")
     p_data.add_argument('--dataset', required=True)
+    p_data.add_argument('--trusted-model', help="Approved model used for embeddings and label checks (optional)")
+    p_data.add_argument('--reference', help="Trusted labelled COCO/YOLO set: reference distribution and baseline")
+    p_data.add_argument('--black-box', action='store_true', help="Use the trusted model as query-only (logits)")
+    p_data.add_argument('--evidence-dir', default='evidence', help="Where trigger evidence images are written")
+    p_data.add_argument('--out', help="Write the JSON result to this file")
 
     # scan-model
     p_model = subparsers.add_parser('scan-model', help="Scan model integrity (TorchScript, ONNX or state_dict)")
@@ -68,7 +74,8 @@ def main():
 
     if args.command == 'run-pipeline':
         report = run_pipeline(args.dataset, args.model, args.operational_dataset, args.reference_model,
-                              args.inference_image, reference_battery_path=args.reference_battery)
+                              args.inference_image, reference_battery_path=args.reference_battery,
+                              trusted_model_path=args.trusted_model)
         print(json.dumps(report, indent=4))
         
     elif args.command == 'verify-audit':
@@ -85,8 +92,20 @@ def main():
     elif args.command == 'scan-data':
         logger = AuditLogger()
         checker = DataIntegrityChecker(logger)
-        res = checker.evaluate_dataset(args.dataset)
-        print(json.dumps(res, indent=4))
+        res = checker.assess(args.dataset, args.trusted_model, args.reference, force_black_box=args.black_box,
+                             evidence_dir=args.evidence_dir)
+        for c in res.capabilities:
+            print(f"  [{c.status:11s}] {c.capability:24s} {c.detail}", file=sys.stderr)
+        for s in res.source_risk:
+            print(f"  {s.contributor:22s} {s.disposition.value:10s} risk={s.risk_score:.2f} "
+                  f"{', '.join(s.attack_classes) or '-'}", file=sys.stderr)
+        print(f"  DATASET: {res.disposition.value} ({len(res.findings)} findings)", file=sys.stderr)
+        text = json.dumps(res.to_dict(), indent=2)
+        if args.out:
+            with open(args.out, "w") as f:
+                f.write(text + "\n")
+        else:
+            print(text)
 
     elif args.command == 'scan-model':
         logger = AuditLogger()

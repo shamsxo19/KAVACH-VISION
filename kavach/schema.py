@@ -106,6 +106,9 @@ class SourceRisk(BaseModel):
     risk_score: float = Field(..., ge=0.0, le=1.0)
     disposition: Disposition
     breakdown: dict[str, int] = Field(default_factory=dict)
+    attack_classes: list[str] = Field(default_factory=list, description="Attack classes attributed to this source")
+    rates: dict[str, Any] = Field(default_factory=dict,
+                                  description="Per attack class: rate, credible interval, baseline and tolerance")
 
 
 class CoverageStatement(BaseModel):

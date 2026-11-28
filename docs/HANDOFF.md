@@ -1,6 +1,6 @@
 # KAVACH-VISION v2: Handoff / Transfer Document
 
-Read this first when continuing the project in a new session. Last updated at the end of **Phase 1** (branch `kavach-v2`).
+Read this first when continuing the project in a new session. Last updated at the end of **Phase 2** (branch `kavach-v2`).
 
 ---
 
@@ -82,8 +82,21 @@ Model facts (seed 7, torch 2.15.0+cpu): approved acc 0.993 / trigger ASR 0.000; 
 - Results on the lab (seed 7, torch 2.15): approved ACCEPT (white 0.90 / black 0.70); vendor_backdoored QUARANTINE, trigger at bottom-right -> civilian_car (white 0.95 / black 0.84); vendor_substituted QUARANTINE substituted (white 0.99 / black 0.85). ~30-55 s per model on CPU.
 - Tests: `tests/test_model_integrity.py` (17) + shared session `lab` fixture in `tests/conftest.py`. **28 tests pass**, ~6 min.
 
+### Phase 2: DONE (data integrity)
+- `kavach/data_integrity/`: `assess_dataset(dataset, trusted_model=None, reference_dir=None, force_black_box, evidence_dir)` -> `DataAssessment` (per-sample + per-contributor schema `Finding`s, `CapabilityStatus`es, `SourceRisk` list, disposition). `data_coverage()` gives the module's `CoverageStatement`. COCO and YOLO both go through `load_dataset` (crops via `load_crops`; contributor from COCO image fields or `sources.json`).
+  - **Features by access** (`features.py`): penultimate activations of the trusted model (hook on the last `nn.Linear`; for TorchScript the card-listed `.pth` is used if it reproduces the same logits) -> logits (black-box) -> hand-crafted HOG-lite + colour (no model).
+  - **Files:** SHA-256 per file; undecodable files -> `corrupt_file` (QUARANTINE, never fatal).
+  - **Duplicates:** pHash (Hamming <= 12) candidates verified by shifted grey NCC >= 0.85 (+ exact SHA-256). Clusters are attributed: the original is the member from the contributor with the fewest members in the cluster; all others are copies. Lab: 275/275 true pairs, 0 false (honest pHash collisions exist, NCC rejects them; max false NCC 0.73).
+  - **OOD:** kNN distance on whole-image statistics at 32x32 **and native resolution** (pure-noise images average out at 32x32), threshold 2.5x the reference set's own 99th percentile.
+  - **Label consistency:** kNN (k=10) label share among trusted reference neighbours < 0.3 **and** trusted-model p(given) < 0.1 (all available views must agree). Baseline = same rule on the reference set (leave-one-out).
+  - **Trigger mining (model-free):** high-frequency energy `(x - blur(x))^2` per crop; per contributor (all samples, and its label-inconsistent subset) the excess over the reference mean map; a hotspot is a 6x6 window (1/5 side) holding >= 45% of the excess. Carriers = label-inconsistent samples with window robust-z >= 3; a contributor is trigger-poisoning when >= 3 carriers and >= 80% share one given label (the target). Lab: compactness 0.61 for echo vs <= 0.24 for the others; z of carriers >= 3.4 vs <= 2.2 for plain mislabels. Evidence image `data_trigger_<contributor>.png`.
+  - **Systematic vs random:** remaining inconsistent samples of a contributor; systematic if the top (estimated -> given) pair has >= 5 samples, >= 60% of them and >= 50% of the contributor's objects of that class.
+  - **Source aggregation** (`aggregate.py`): per attack class, honest baseline = Jeffreys 95% upper bound of the detector's rate on the reference set; tolerance `tau = max(2*p0u, p0u + 0.02)`; contributor posterior `Beta(1+k, 1+n-k)`: QUARANTINE if its 5% quantile > tau, REVIEW if P(rate > tau) > 0.5. `risk_score = P(rate > tau)`. `SourceRisk` gained `attack_classes` and `rates` (schema regenerated).
+- Results (seed 7), identical in all four modes (COCO white `.pth`, YOLO TorchScript, COCO black-box ONNX, no model): alpha/bravo ACCEPT (risk 0.07); charlie QUARANTINE `label_flip` (21/100); delta QUARANTINE `systematic_mislabel` tank->truck (17/17 tanks); echo QUARANTINE `backdoor_trigger` -> civilian_car, hotspot centre (0.83, 0.83) of the crop (33/33 carriers); foxtrot QUARANTINE `near_duplicate_flooding` (50), `out_of_distribution` (8), `corrupt_file` (2, REVIEW-level). Sample level: 131/131 planted samples found, 0 false positives. ~5-9 s per run. Confidence drops with access (x0.9 logits, x0.75 model-free).
+- `kavach/core/data_integrity.py` is now a thin wrapper (v1 checker removed). CLI: `kavach scan-data --dataset D [--trusted-model M] [--reference R] [--black-box] [--evidence-dir E] [--out F]`. `run-pipeline` passes `--trusted-model` (default: `--reference-model`) and `--reference-battery` to the data module; the pipeline's progress line now goes to stderr so stdout is valid JSON.
+- Tests: `tests/test_data_integrity.py` (19). **47 tests pass**, ~6.5 min.
+
 ### Known v1 problems still in the tree (to be replaced in later phases)
-- `kavach/core/data_integrity.py`: label-flip check misses attacks and false-alarms on clean data; findings use the "Dataset" asset instead of per-sample; YOLO path unused by the pipeline; the contributor rule is a crude ratio > 0.2.
 - `kavach/core/distribution_shift.py`: 6-D colour moments, Mahalanobis, uncalibrated `d/22.5`, no characterisation or drift-vs-manipulation.
 - `kavach/core/inference_provenance.py`: good crypto, but the pipeline signs a **dummy output**; no re-verification against the actual files; no key ID; no timestamp window; chain-tail truncation undetected.
 - `kavach/core/risk.py` overwrites module dispositions. `kavach/pipeline.py` and `kavach/reports/generator.py` use the old dict findings, not the schema.
@@ -96,11 +109,12 @@ Model facts (seed 7, torch 2.15.0+cpu): approved acc 0.993 / trigger ASR 0.000; 
 
 ### Phase 1: Model integrity: DONE (see section 3)
 
-### Phase 2: Data integrity (NEXT)
+### Phase 2: Data integrity: DONE (see section 3; the original plan is kept below)
 Reuse `kavach.ingest.crops.load_crops` (COCO+YOLO) and the approved `ModelHandle` for embeddings (add a penultimate-layer hook for nn.Module/state_dict handles; TorchScript traced modules do not support hooks, so fall back to model-free features there).
 Embeddings (the approved model's penultimate layer, plus a model-free fallback such as colour/texture/HOG features); kNN label agreement (systematic mislabelling shows up as a consistent class-pair confusion concentrated in one contributor); spectral-signature / activation-clustering on per-class features for trigger poisoning; patch-anomaly checks; pHash + SHA-256 duplicates with cross-contributor attribution; OOD by embedding distance to the reference. Per-sample findings, then **source-level aggregation** (e.g. a beta-binomial / Bayesian rate vs the honest baseline, with a confidence interval) into `SourceRisk`. Both COCO and YOLO ingest through the pipeline. Acceptance: the four bad contributors flagged with the right attack class; the honest ones accepted.
 
-### Phase 3: Distribution shift
+### Phase 3: Distribution shift (NEXT)
+Reuse `kavach.data_integrity.features` (`image_features` for whole-image stats incl. native-resolution noise/blur, `make_embedder` for embeddings) and `detectors.hf_energy` / `find_hotspots` for the localised-manipulation side.
 Richer features (brightness, contrast, colour stats, sharpness/Laplacian variance, noise estimate, embeddings). A calibrated score via a **permutation test / MMD p-value** against the reference. **Characterisation** (which factor moved: illumination, blur, noise, colour/season). **Drift vs manipulation:** a global smooth shift across most images means drift; a localised subset with patch-like high-frequency anomalies or trigger matches means manipulation. Acceptance: `baseline` not flagged; each drift batch named correctly; `manipulated` flagged as suspicious with the affected files listed.
 
 ### Phase 4: Provenance hardening
