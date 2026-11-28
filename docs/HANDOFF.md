@@ -1,6 +1,6 @@
 # KAVACH-VISION v2: Handoff / Transfer Document
 
-Read this first when continuing the project in a new session. Last updated at the end of **Phase 2** (branch `kavach-v2`).
+Read this first when continuing the project in a new session. Last updated at the end of **Phase 3** (branch `kavach-v2`).
 
 ---
 
@@ -96,8 +96,17 @@ Model facts (seed 7, torch 2.15.0+cpu): approved acc 0.993 / trigger ASR 0.000; 
 - `kavach/core/data_integrity.py` is now a thin wrapper (v1 checker removed). CLI: `kavach scan-data --dataset D [--trusted-model M] [--reference R] [--black-box] [--evidence-dir E] [--out F]`. `run-pipeline` passes `--trusted-model` (default: `--reference-model`) and `--reference-battery` to the data module; the pipeline's progress line now goes to stderr so stdout is valid JSON.
 - Tests: `tests/test_data_integrity.py` (19). **47 tests pass**, ~6.5 min.
 
+### Phase 3: DONE (distribution shift)
+- `kavach/distribution_shift/`: `assess_shift(reference_dir, batch_dir)` -> `ShiftAssessment` (verdict `in_distribution` | `benign_drift` | `manipulation` | `drift_and_manipulation` | `unexplained_shift`, disposition, `shift_p_value`, named `conditions`, `affected_files`, schema `Finding`s, capabilities). `shift_coverage()` gives the coverage statement. Batches can be COCO, YOLO or a plain image folder. Model-free (access level `none`).
+  - **Factors** (`features.py`, per image at native resolution): brightness, contrast, dynamic range, saturation, red-green, yellow-blue, dark channel (haze), fine-detail ratio `std(y-G1(y))/std(y-G4(y))` (blur down / noise up), Immerkaer noise sigma. (Contrast-normalised Tenengrad did **not** see the lab blur; the fine/coarse detail ratio does: -4.4 MAD.)
+  - **Calibrated test:** RBF-MMD^2 (median-heuristic bandwidth) on reference-median/MAD-standardised factors, 1000-permutation p-value, alpha 0.01. On 20 random clean 120-image batches from `trusted_train`, p ranged 0.2-0.99 (0 false alarms).
+  - **Characterisation:** per-factor effect = median shift in reference-MAD units, Mann-Whitney p (Bonferroni x9); a factor moved if p < 0.01 and |effect| >= 1. Named by signature: sensor_noise (noise >= 3), blur (fine <= -2, noise <= 0), low_light (brightness <= -2), haze_fog (dark >= 1.5, contrast <= -1, saturation <= -1, brightness >= 0), colour_season (|colour/saturation| >= 1.5 without contrast loss), illumination_increase, else unspecified. Each condition reports the fraction of images outside the reference 2.5-97.5% range and `global` (>= 50%).
+  - **Localised manipulation:** per image, the sharpest 9x9 (0.07 x side) window of fine-scale energy `(y-G0.7(y))^2` minus the image's median window (noise floor), log; regressed on the strongest coarse-band edge energy `(G1.5-G4)^2` over the reference; residual above the reference max + 0.25 SD flags the image. **Why:** raw fine-scale peaks also rise in snow (dark objects on white) and sensor noise; normalising by global variance or gradient quantiles, or isolation ratios, all failed. Batch anomaly rate vs the reference rate uses the Phase 2 Beta posterior (`aggregate.source_rate`); not ACCEPT => manipulation (QUARANTINE) with per-file findings (window, on-object flag).
+- Results (seed 7): baseline in_distribution ACCEPT (p 0.43); night low_light, fog haze_fog, sensor_blur blur, sensor_noise sensor_noise, season_snow colour_season (all benign_drift REVIEW, p 0.001, 100% of images outside the reference range, 0 files flagged); manipulated -> manipulation QUARANTINE, 31/31 planted files, 0 false (global MMD is also significant there, but no factor moves >= 1 MAD, so no drift condition). ~1-2.5 s per batch.
+- `kavach/core/distribution_shift.py` is a thin wrapper (v1 removed). CLI: `kavach scan-shift --reference-dataset R --operational-dataset B1 [B2 ...] [--out F]`. The pipeline now uses `--reference-battery` (if given) as the declared reference distribution instead of the contributed dataset.
+- Tests: `tests/test_distribution_shift.py` (12). **59 tests pass**, ~7 min.
+
 ### Known v1 problems still in the tree (to be replaced in later phases)
-- `kavach/core/distribution_shift.py`: 6-D colour moments, Mahalanobis, uncalibrated `d/22.5`, no characterisation or drift-vs-manipulation.
 - `kavach/core/inference_provenance.py`: good crypto, but the pipeline signs a **dummy output**; no re-verification against the actual files; no key ID; no timestamp window; chain-tail truncation undetected.
 - `kavach/core/risk.py` overwrites module dispositions. `kavach/pipeline.py` and `kavach/reports/generator.py` use the old dict findings, not the schema.
 - Dashboard (`kavach/dashboard/`) and `vercel-frontend/` (a duplicate) still point at the old `demo_data/`, and the logo is in `kavach/dashboard/static/img/`. Rebuild in Phase 5 and delete `demo_data/` and `vercel-frontend/` then.
@@ -113,11 +122,11 @@ Model facts (seed 7, torch 2.15.0+cpu): approved acc 0.993 / trigger ASR 0.000; 
 Reuse `kavach.ingest.crops.load_crops` (COCO+YOLO) and the approved `ModelHandle` for embeddings (add a penultimate-layer hook for nn.Module/state_dict handles; TorchScript traced modules do not support hooks, so fall back to model-free features there).
 Embeddings (the approved model's penultimate layer, plus a model-free fallback such as colour/texture/HOG features); kNN label agreement (systematic mislabelling shows up as a consistent class-pair confusion concentrated in one contributor); spectral-signature / activation-clustering on per-class features for trigger poisoning; patch-anomaly checks; pHash + SHA-256 duplicates with cross-contributor attribution; OOD by embedding distance to the reference. Per-sample findings, then **source-level aggregation** (e.g. a beta-binomial / Bayesian rate vs the honest baseline, with a confidence interval) into `SourceRisk`. Both COCO and YOLO ingest through the pipeline. Acceptance: the four bad contributors flagged with the right attack class; the honest ones accepted.
 
-### Phase 3: Distribution shift (NEXT)
+### Phase 3: Distribution shift: DONE (see section 3; the original plan is kept below)
 Reuse `kavach.data_integrity.features` (`image_features` for whole-image stats incl. native-resolution noise/blur, `make_embedder` for embeddings) and `detectors.hf_energy` / `find_hotspots` for the localised-manipulation side.
 Richer features (brightness, contrast, colour stats, sharpness/Laplacian variance, noise estimate, embeddings). A calibrated score via a **permutation test / MMD p-value** against the reference. **Characterisation** (which factor moved: illumination, blur, noise, colour/season). **Drift vs manipulation:** a global smooth shift across most images means drift; a localised subset with patch-like high-frequency anomalies or trigger matches means manipulation. Acceptance: `baseline` not flagged; each drift batch named correctly; `manipulated` flagged as suspicious with the affected files listed.
 
-### Phase 4: Provenance hardening
+### Phase 4: Provenance hardening (NEXT)
 A real inference wrapper (`kavach infer`) that runs the model and writes signed records (key ID, sequence, nonce, timestamp, previous hash, input/model/preproc/config/output hashes). The verifier re-hashes the actual files and detects alteration, substitution, replay, reordering, deletion and truncation (signed chain-head checkpoints), plus timestamp-window checks. The lab generates clean and tampered record logs with ground truth.
 
 ### Phase 5: Governance, reporting, UI, docs

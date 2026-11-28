@@ -37,7 +37,8 @@ def run_pipeline(
     shift_report = {"status": "NOT_ASSESSED", "findings": []}
     if operational_dataset_path and os.path.exists(operational_dataset_path):
         shift_detector = DistributionShiftAnalyzer(logger)
-        shift_report = shift_detector.evaluate_shift(dataset_path, operational_dataset_path)
+        # the declared reference distribution is the trusted reference battery when one is given
+        shift_report = shift_detector.evaluate_shift(reference_battery_path or dataset_path, operational_dataset_path)
     
     # 4. Inference Provenance
     prov_record = None

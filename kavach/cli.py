@@ -51,9 +51,10 @@ def main():
     p_model.add_argument('--out', help="Write the JSON result to this file")
 
     # scan-shift
-    p_shift = subparsers.add_parser('scan-shift', help="Scan distribution shift")
-    p_shift.add_argument('--reference-dataset', required=True)
-    p_shift.add_argument('--operational-dataset', required=True)
+    p_shift = subparsers.add_parser('scan-shift', help="Test an operational batch against the reference distribution")
+    p_shift.add_argument('--reference-dataset', required=True, help="Declared reference distribution (images)")
+    p_shift.add_argument('--operational-dataset', required=True, nargs='+', help="One or more operational batches")
+    p_shift.add_argument('--out', help="Write the JSON result(s) to this file")
 
     # lab build
     p_lab = subparsers.add_parser('lab', help="Reproducible attack lab (datasets, models, field batches)")
@@ -135,8 +136,19 @@ def main():
     elif args.command == 'scan-shift':
         logger = AuditLogger()
         analyzer = DistributionShiftAnalyzer(logger)
-        res = analyzer.evaluate_shift(args.reference_dataset, args.operational_dataset)
-        print(json.dumps(res, indent=4))
+        results = []
+        for batch in args.operational_dataset:
+            r = analyzer.assess(args.reference_dataset, batch)
+            names = ", ".join(r.condition_names) or "-"
+            print(f"  {r.batch['name']:16s} {r.verdict:24s} {r.disposition.value:10s} p={r.shift_p_value:.4f} "
+                  f"conditions: {names}; affected files: {len(r.affected_files)}", file=sys.stderr)
+            results.append(r.to_dict())
+        text = json.dumps(results[0] if len(results) == 1 else results, indent=2)
+        if args.out:
+            with open(args.out, "w") as f:
+                f.write(text + "\n")
+        else:
+            print(text)
 
     elif args.command == 'lab':
         from kavach.lab.build import build_lab
