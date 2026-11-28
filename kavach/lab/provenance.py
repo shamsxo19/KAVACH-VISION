@@ -152,6 +152,10 @@ def build_provenance(out: str, seed: int) -> dict:
     infer("untrusted_key", k=attacker)
     truth["untrusted_key"] = {"verdict": "tampered", "expected": ["unknown_signing_key"], "sequences": []}
 
+    # operational metadata (not ground truth): which inputs directory each log's records refer to
+    manifest = {n: ("provenance/inputs_substituted" if n == "input_substituted" else "field/baseline") for n in truth}
+    with open(os.path.join(root, "manifest.json"), "w", encoding="utf-8") as f:
+        json.dump({"trusted_keys": "provenance/keys", "inputs": manifest}, f, indent=1, sort_keys=True)
     os.remove(os.path.join(logs, "other_stream.jsonl"))
     os.remove(anchor_path(os.path.join(logs, "other_stream.jsonl")))
     return {"key_id": key.key_id, "trusted_keys": "provenance/keys", "inputs": "field/baseline",

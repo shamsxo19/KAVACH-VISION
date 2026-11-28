@@ -8,4 +8,5 @@ setup(
     python_requires=">=3.10",
     entry_points={"console_scripts": ["kavach=kavach.cli:main"]},
     include_package_data=True,
+    package_data={"kavach": ["reports/templates/*.html", "dashboard/static/css/*.css", "dashboard/static/img/*"]},
 )

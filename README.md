@@ -1,79 +1,101 @@
-# KAVACH-VISION: Trustworthy Computer Vision Integrity Assurance
+# KAVACH-VISION
 
-**Ministry of Defence (MoD) | Indian Army (DGIS) | Problem Statement 2**
+**Offline integrity assurance for computer-vision pipelines**: training data, models and inference
+outputs from multiple contributors. Built for MoD / Indian Army (DGIS) Problem Statement 2,
+*Trustworthy Computer Vision Integrity Assurance for Data, Models and Inference Outputs in
+Multi-Contributor Pipelines*.
 
-KAVACH-VISION is a fully offline, air-gapped computer vision assurance framework designed to evaluate contributed datasets, trained models, and associated inference records, producing an evidence-based assessment of integrity and risk in multi-contributor pipelines.
+KAVACH-VISION does not build a detector. It **inspects** one: a contributed dataset, the trained
+model and its inference records. It then produces an evidence-based, schema-valid assurance
+report, a tamper-evident audit trail and a signed evidence bundle that can be verified offline.
 
-> **Status: v2 rebuild in progress (branch `kavach-v2`).** The sections below describe v1 and are being
-> rewritten phase by phase. Done so far, Phase 0: package renamed to `kavach`, assurance-report schema
-> (`schemas/assurance_report.schema.json`) and a reproducible attack lab (`kavach lab build`).
-
-## Attack lab (Phase 0)
-
-```bash
-pip install -r requirements.txt
-python -m kavach lab build --out lab_data      # ~30 s on CPU, deterministic for a given --seed
-```
-
-This produces, with known ground truth in `lab_data/ground_truth.json`:
-
-| Artifact | Contents |
+| Requirement | What KAVACH-VISION does |
 |---|---|
-| `contributed/` (COCO) and `contributed_yolo/` (YOLO) | 600 images from 6 contributors: 2 honest, plus random label flips, systematic mislabelling (tank to truck), BadNets trigger poisoning, and near/exact-duplicate flooding with out-of-distribution junk and corrupt files |
-| `reference/` | Trusted reference battery (the declared distribution) |
-| `models/` | `approved`, `vendor_backdoored` (a real backdoor: ~99% clean accuracy, ~98% trigger success) and `vendor_substituted` (different architecture). Each is exported as `.pth`, TorchScript and ONNX, plus a `.model.json` card |
-| `field/` | Operational batches: `baseline`, `night`, `fog`, `sensor_blur`, `sensor_noise`, `season_snow` (benign drift) and `manipulated` (trigger stamps and adversarial patches on a subset) |
+| 2.2.1 Training-data integrity | Per-sample checks for triggers, label flips, systematic mislabelling, near-duplicate flooding, OOD insertion and corrupt files, aggregated into a **calibrated per-contributor risk** (Beta posterior vs a baseline measured on trusted data) |
+| 2.2.2 Model integrity | Hash identity, behavioural fingerprint, Neural-Cleanse-style trigger reconstruction (white-box) and a patch sweep (black-box), parameter statistics. Every result states the **access level, confidence and limitations** |
+| 2.2.3 Inference provenance | `kavach infer` signs every output (Ed25519, key IDs, nonce, sequence, timestamps, input/model/preprocessing/config/output digests, checkpoints, chain-head anchor). The verifier re-hashes the real files and detects alteration, substitution, replay, reordering, deletion and truncation |
+| 2.2.4 Distribution shift | A calibrated permutation (MMD) p-value, the condition that changed (low light, haze/fog, blur, sensor noise, colour/season) and **benign drift vs localised manipulation**, with the affected files listed |
+| 2.2.5 Governance | Each flag has a reason, evidence, confidence, severity, asset and ACCEPT/REVIEW/QUARANTINE disposition. Signed audit chain, analyst sign-off and overrides recorded in the chain, a generated [coverage statement](docs/COVERAGE.md) and a signed evidence bundle |
 
-The report schema is generated from `kavach/schema.py` with `python -m kavach schema --out schemas/assurance_report.schema.json`.
+Constraints met: fully offline, COCO and YOLO input, ONNX / TorchScript / PyTorch state_dict
+models, no retraining, white-box methods fall back or report `unavailable` under black-box access,
+and nothing is tied to one architecture or dataset.
 
-## 🎯 Core Capabilities Implemented
-
-1. **Training-Data Integrity:** Evaluates COCO and YOLO datasets. Uses exact hashing (MD5) and perceptual hashing (ImageHash) to detect near-duplicate flooding and label-flipping (data poisoning).
-2. **Model Integrity:** Loads PyTorch (`.pt`, `.pth`) and ONNX (`.onnx`) models. Analyzes neural network parameters to detect statistically anomalous weight clusters (Z-score analysis) indicative of Trojan/backdoor insertion.
-3. **Inference Provenance:** Cryptographically binds inference outputs to the input image hash and model digest using secure nonces and digital signatures to prevent post-hoc alteration or replay attacks.
-4. **Distribution Shift Assessment:** Employs OpenCV color histograms and SciPy Wasserstein distance to calculate material deviations between test batches and reference distributions (detecting illumination or sensor shifts).
-5. **Analyst-Facing Governance:** A visually rich, user-friendly HTML/JS dashboard that provides human-readable findings, confidence scores, disposition recommendations, and a tamper-evident cryptographic hash-chain audit log.
-
-## 🚀 Setup & Execution (Air-gapped Environment)
-
-**Prerequisites:** 
-- Python 3.10+
-- Dependencies listed in `requirements.txt` (All libraries are installable offline without cloud APIs).
+## Install
 
 ```bash
-# 1. Install dependencies
-pip install -r requirements.txt
-
-# 2. Generate Synthetic Attack Artifacts for the Demo
-# (Creates a clean dataset/model and a poisoned dataset/backdoored model)
-python kavach/demo/generators.py
-
-# 3. Start the Analyst Dashboard
-python kavach/dashboard/app.py
+python -m venv .venv
+.venv/Scripts/activate            # Windows  (Linux/macOS: source .venv/bin/activate)
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+pip install -r requirements.txt   # weasyprint is optional (PDF only)
+pip install -e . --no-deps
 ```
-Open **http://127.0.0.1:5000** in your browser and click **"Run Demo Pipeline"** to evaluate the poisoned artifacts.
 
-## 🛡 Coverage Statement & Limitations
+For an air-gapped machine, download the wheels on a connected machine with
+`pip download -r requirements.txt -d wheels/`, then install with
+`pip install --no-index --find-links wheels/ -r requirements.txt`.
 
-### Supported Attack Classes
-* **Dataset Poisoning:** Label flipping across perceptually identical images.
-* **Dataset Flooding:** Exact and near-duplicate image injection.
-* **Model Backdoors:** Extreme parameter manipulation (Weight outlier Trojans).
-* **Distribution Shift:** Global color/illumination distribution anomalies.
-* **Inference Tampering:** Record forgery or post-hoc output modification.
+## Quick start: the attack lab end to end
 
-### Assumptions
-* The framework assumes access to a secure, uncompromised execution environment (e.g., trusted enclaves or secure hardware) to protect the `CryptoEngine` signing keys.
-* Distribution shift assumes global image statistics (color histograms) are sufficient proxies for material deviation; semantic shifts require reference embeddings.
+```bash
+kavach lab build --out lab_data                 # ~1 min: datasets, models, field batches, signed logs, answer key
+kavach lab assess --lab lab_data --out-dir runs/lab
+kavach verify-bundle runs/lab/bundle.zip --trusted-keys ~/.kavach/provenance_keys
+kavach dashboard --runs-dir runs                # http://127.0.0.1:8050
+```
 
-### Known Limitations
-* **Black-box Models:** The framework gracefully falls back to limited provenance checks if white-box access (weights) is denied, but backdoor detection confidence is reduced.
-* **Adversarial Perturbations:** Sub-perceptible adversarial noise (e.g., FGSM, PGD) during inference is currently not detected by the baseline integrity check, as perceptual hashing is designed to ignore imperceptible noise.
+`runs/lab/` then holds:
 
-## 📁 Repository Structure
-* `/kavach/core/` - Core ML logic (Data, Model, Provenance, Shift)
-* `/kavach/audit/` - Cryptographic tamper-evident logger
-* `/kavach/crypto/` - Hash chain and digital signature engine
-* `/kavach/ingest/` - Parsers for COCO and YOLO formats
-* `/kavach/dashboard/` - Flask API and frontend UI
-* `/kavach/demo/` - Reproducible attack scenario generators
+- `report/assurance_report.json`: the report (schema in `schemas/`).
+- `report/assurance_report.html`: a self-contained report with evidence images.
+- `report/scorecard.md`: each planted attack vs what was detected.
+- `audit/audit_chain.jsonl`: the signed audit chain.
+- `bundle.zip`: the signed evidence bundle.
+
+A committed example run (report, scorecard, bundle and public key) is in
+[`docs/example_run/`](docs/example_run/).
+
+## Using it on your own assets
+
+```bash
+# everything at once (every part is optional)
+kavach assess --out-dir runs/mission42 \
+  --dataset contributed/ --reference trusted_reference/ --approved-model approved.onnx \
+  --model vendor_model.onnx --field batch_0601/ batch_0602/ \
+  --log infer_0601.jsonl=batch_0601/ --trusted-keys keys/ --reexecute
+
+# or one module at a time
+kavach scan-data  --dataset contributed/ --trusted-model approved.pt --reference trusted_reference/
+kavach scan-model --model vendor_model.onnx --reference-model approved.onnx --reference-battery trusted_reference/ [--black-box]
+kavach scan-shift --reference-dataset trusted_reference/ --operational-dataset batch_0601/ batch_0602/
+kavach keygen --key-dir keys/          # set KAVACH_KEY_PASSPHRASE to encrypt the private key
+kavach infer  --model approved.onnx --inputs batch_0601/ --log infer_0601.jsonl --key-dir keys/
+kavach verify-provenance --log infer_0601.jsonl --trusted-keys keys/ --inputs batch_0601/ --approved-model approved.onnx
+kavach signoff --run-dir runs/mission42 --decision ACCEPT --analyst "Capt. A" --reason "..." [--finding ID]
+kavach coverage --out docs/COVERAGE.md
+```
+
+The inputs are:
+
+- **Datasets:** COCO (`annotations.json` + `images/`) or YOLO (`images/`, `labels/`, `data.yaml`).
+  Contributors come from per-image `contributor` fields or a `sources.json` file.
+- **Models:** classifiers on annotated-object crops, with the preprocessing declared in a
+  `<model>.model.json` card or passed on the command line.
+
+## Lab results (seed 7)
+
+| Module | Result |
+|---|---|
+| Data | 4/4 bad contributors quarantined with the right attack class, 2/2 honest accepted. 131/131 planted samples found, 0 false positives (white-box, black-box and model-free) |
+| Model | Backdoored → QUARANTINE, trigger found at the bottom-right → `civilian_car`. Substituted → QUARANTINE. Approved → ACCEPT. The same verdicts hold in black-box mode, with lower confidence |
+| Shift | `baseline` accepted. Night, fog, blur, noise and snow each named correctly. `manipulated` quarantined with 31/31 files listed |
+| Provenance | All 11 log scenarios classified exactly (clean + 10 attacks) |
+
+Tests: `python -m pytest -q` (90 tests, about 10 minutes on a laptop CPU).
+
+## Documentation
+
+- [ARCHITECTURE.md](ARCHITECTURE.md): the design, the modules and the decisions behind them.
+- [docs/COVERAGE.md](docs/COVERAGE.md): supported attacks, assumptions, limitations, and what is not supported.
+- [docs/HANDOFF.md](docs/HANDOFF.md): detailed build log per phase, including numbers and why each method was chosen.
+- [schemas/assurance_report.schema.json](schemas/assurance_report.schema.json): the report schema.

@@ -29,3 +29,7 @@ logs/
 test_logs/
 *.log
 zenora_demo_output/
+
+# assessment runs (an example run is committed under docs/example_run)
+runs/
+evidence/

@@ -1,118 +1,149 @@
-from flask import Flask, render_template, jsonify, request, Response, send_from_directory
-from flask_cors import CORS
-import os
-import sys
+"""Local analyst dashboard over a directory of assessment runs (``kavach dashboard --runs-dir runs``).
+
+* ``/``                      runs with their overall (effective) disposition and bundle status
+* ``/run/<name>``            the assurance report, with sign-off / override forms
+* ``POST /run/<name>/signoff``  records a signed ANALYST_DECISION in that run's audit chain
+* ``/run/<name>/verify``     verifies the run's signed bundle and audit chain (JSON)
+* ``/run/<name>/download/<file>``  report JSON / HTML / bundle
+
+Offline, binds to 127.0.0.1 by default, no external assets. It never edits reports: decisions are
+audit entries, and the page shows the effective disposition computed from the verified chain.
+"""
+from __future__ import annotations
+
+import html
 import json
+import os
 
-# Add the root project directory to sys.path
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
+from flask import Flask, abort, redirect, request, send_from_directory
 
-from kavach.pipeline import run_pipeline
-from kavach.audit.trail import AuditLogger
-from kavach.core.inference_provenance import ProvenanceTracker
-from kavach.reports.generator import ReportGenerator
+from kavach.provenance.keys import DEFAULT_KEY_DIR, SigningKey
 
-app = Flask(__name__)
-CORS(app)
+DOWNLOADS = {"assurance_report.json": "report", "assurance_report.html": "report", "scorecard.md": "report",
+             "bundle.zip": ""}
 
-LAST_REPORT = {}
 
-@app.route("/")
-def index():
-    return render_template("dashboard.html")
+def _runs(runs_dir: str) -> list[str]:
+    if not os.path.isdir(runs_dir):
+        return []
+    out = []
+    for root, dirs, files in os.walk(runs_dir):
+        if os.path.exists(os.path.join(root, "report", "assurance_report.json")):
+            out.append(os.path.relpath(root, runs_dir).replace("\\", "/"))
+            dirs[:] = []
+    return sorted(out)
 
-@app.route("/api/status")
-def status():
-    return jsonify({
-        "status": "online",
-        "message": "KAVACH-VISION Integrity Assurance Framework is Active."
-    })
 
-@app.route("/api/run_pipeline", methods=["GET", "POST"])
-def api_run_pipeline():
-    """Run the pipeline with real arguments."""
-    global LAST_REPORT
-    try:
-        # Defaults
-        dataset_path = "demo_data/poisoned_dataset"
-        model_path = "demo_data/backdoored_model.pt"
-        operational_dataset_path = "demo_data/poisoned_dataset"
-        reference_model_path = "demo_data/clean_model.pt"
-        inference_image_path = "demo_data/poisoned_dataset/images/img_21.jpg"
+def create_app(runs_dir: str = "runs", key_dir: str | None = None) -> Flask:
+    app = Flask(__name__, static_folder="static")
+    runs_dir = os.path.abspath(runs_dir)
+    state = {"key": None}
 
-        if request.method == "POST" and request.is_json:
-            data = request.get_json()
-            dataset_path = data.get("dataset_path") or dataset_path
-            model_path = data.get("model_path") or model_path
-            operational_dataset_path = data.get("reference_path") or operational_dataset_path # Map legacy reference_path
-        
-        report = run_pipeline(
-            dataset_path=dataset_path, 
-            model_path=model_path, 
-            operational_dataset_path=operational_dataset_path,
-            reference_model_path=reference_model_path,
-            inference_image_path=inference_image_path
-        )
-        LAST_REPORT = report
-        return jsonify({"success": True, "report": report})
-    except Exception as e:
-        import traceback
-        traceback.print_exc()
-        return jsonify({"success": False, "error": str(e)}), 500
+    def analyst_key() -> SigningKey:
+        if state["key"] is None:
+            state["key"] = SigningKey.load_or_create(key_dir or DEFAULT_KEY_DIR)
+        return state["key"]
 
-@app.route("/api/verify/audit")
-def verify_audit():
-    logger = AuditLogger()
-    res = logger.verify_chain()
-    return jsonify(res)
+    def run_path(name: str) -> str:
+        if name not in _runs(runs_dir):
+            abort(404)
+        return os.path.join(runs_dir, name)
 
-@app.route("/api/verify/provenance")
-def verify_provenance():
-    logger = AuditLogger()
-    tracker = ProvenanceTracker(logger)
-    res = tracker.verify_provenance_chain()
-    return jsonify(res)
+    def load(name: str):
+        d = run_path(name)
+        with open(os.path.join(d, "report", "assurance_report.json"), encoding="utf-8") as f:
+            rep = json.load(f)
+        card = None
+        cp = os.path.join(d, "report", "scorecard.json")
+        if os.path.exists(cp):
+            with open(cp, encoding="utf-8") as f:
+                card = json.load(f)
+        return d, rep, card
 
-@app.route("/api/report/json")
-def download_json_report():
-    json_data = ReportGenerator.generate_json_report(LAST_REPORT)
-    return Response(
-        json_data,
-        mimetype="application/json",
-        headers={"Content-disposition": "attachment; filename=kavach_report.json"}
-    )
+    def effective(d, rep):
+        from kavach.governance.cli import _run_trust
+        from kavach.governance.signoff import effective_dispositions
+        t = _run_trust(d, [])
+        t.add(analyst_key().public)
+        return effective_dispositions(rep, os.path.join(d, "audit", "audit_chain.jsonl"), t)
 
-@app.route("/api/report/html")
-def download_html_report():
-    html_data = ReportGenerator.generate_html_report(LAST_REPORT)
-    return Response(
-        html_data,
-        mimetype="text/html",
-        headers={"Content-disposition": "attachment; filename=kavach_report.html"}
-    )
+    @app.get("/")
+    def index():
+        rows = []
+        for name in _runs(runs_dir):
+            d, rep, card = load(name)
+            eff = effective(d, rep)
+            sc = card["summary"] if card else None
+            mods = " · ".join(f"{k.split('_')[0]} <span class='pill {v['disposition']}'>{v['disposition']}</span>"
+                              for k, v in rep["module_summaries"].items())
+            rows.append(
+                f"<tr><td><a href='/run/{html.escape(name)}'>{html.escape(name)}</a><div class='muted mono'>"
+                f"{html.escape(rep['report_id'])}</div></td><td><span class='pill {eff['overall']}'>{eff['overall']}</span>"
+                f"{' <span class=muted>(override)</span>' if eff['overall'] != rep['overall_disposition'] else ''}</td>"
+                f"<td>{mods}</td><td>{len(rep['findings'])}</td><td>{len(eff['decisions'])}</td>"
+                f"<td>{'%d/%d' % (sc['detected'], sc['planted_scenarios']) if sc else '–'}</td>"
+                f"<td>{html.escape(eff['chain_status'])}</td></tr>")
+        body = ("<table><tr><th>run</th><th>overall</th><th>modules</th><th>findings</th><th>decisions</th>"
+                "<th>scorecard</th><th>audit chain</th></tr>" + "".join(rows) + "</table>") if rows else (
+            f"<p>No runs in <code>{html.escape(runs_dir)}</code>. Create one with <code>kavach lab assess "
+            "--out-dir runs/lab</code> or <code>kavach assess --out-dir runs/&lt;name&gt; ...</code>.</p>")
+        return _page("KAVACH-VISION runs", f"<h1>Assessment runs</h1><div class='card scroll'>{body}</div>")
 
-@app.route("/api/report/pdf")
-def download_pdf_report():
-    pdf_data = ReportGenerator.generate_pdf_report(LAST_REPORT)
-    if pdf_data:
-        return Response(
-            pdf_data,
-            mimetype="application/pdf",
-            headers={"Content-disposition": "attachment; filename=kavach_report.pdf"}
-        )
-    return jsonify({"error": "PDF generation failed. WeasyPrint missing."}), 500
+    @app.get("/run/<path:name>")
+    def show(name):
+        from kavach.reports.generator import render_html
+        d, rep, card = load(name)
+        page = render_html(rep, card, effective(d, rep), evidence_root=d, interactive=True,
+                           signoff_url=f"/run/{name}/signoff")
+        nav = (f"<div style='max-width:1180px;margin:0 auto;padding:12px 16px 0;font:14px system-ui'>"
+               f"<a href='/'>&larr; all runs</a> · <a href='/run/{html.escape(name)}/verify'>verify bundle &amp; chain</a> · "
+               + " · ".join(f"<a href='/run/{html.escape(name)}/download/{f}'>{f}</a>" for f in DOWNLOADS
+                            if os.path.exists(os.path.join(d, DOWNLOADS[f], f))) + "</div>")
+        return page.replace("<main>", nav + "<main>", 1)
 
-@app.route("/api/logs")
-def api_logs():
-    """Fetch the latest audit logs."""
-    logger = AuditLogger()
-    logs = logger.get_events(limit=50)
-    return jsonify({"latest_file": logger.log_file, "logs": logs})
+    @app.post("/run/<path:name>/signoff")
+    def signoff(name):
+        from kavach.audit.trail import AuditLogger
+        from kavach.governance.run import rebundle, rewrite_html
+        from kavach.governance.signoff import record_decision
+        d, rep, card = load(name)
+        f = request.form
+        try:
+            record_decision(AuditLogger(os.path.join(d, "audit"), key=analyst_key()), rep, f.get("analyst", ""),
+                            f.get("decision", ""), f.get("reason", ""), f.get("finding_id") or None)
+        except (KeyError, ValueError) as e:
+            return _page("Decision rejected", f"<h1>Decision rejected</h1><p>{html.escape(str(e))}</p>"
+                                              f"<p><a href='/run/{html.escape(name)}'>back</a></p>"), 400
+        rewrite_html(d, rep, card, effective(d, rep))
+        rebundle(d, analyst_key())
+        anchor = f"#{f.get('finding_id')}" if f.get("finding_id") else ""
+        return redirect(f"/run/{name}{anchor}", code=303)
 
-@app.route('/demo_data/<path:filename>')
-def serve_demo_data(filename):
-    demo_dir = os.path.abspath(os.path.join(app.root_path, '..', '..', 'demo_data'))
-    return send_from_directory(demo_dir, filename)
+    @app.get("/run/<path:name>/verify")
+    def verify(name):
+        from kavach.governance.bundle import verify_bundle
+        d, rep, _ = load(name)
+        b = os.path.join(d, "bundle.zip")
+        res = {"bundle": verify_bundle(b) if os.path.exists(b) else "missing", "effective": effective(d, rep)}
+        return app.response_class(json.dumps(res, indent=2), mimetype="application/json")
 
-if __name__ == "__main__":
-    app.run(debug=True, port=5000)
+    @app.get("/run/<path:name>/download/<fname>")
+    def download(name, fname):
+        if fname not in DOWNLOADS:
+            abort(404)
+        d = run_path(name)
+        return send_from_directory(os.path.join(d, DOWNLOADS[fname]) if DOWNLOADS[fname] else d, fname,
+                                   as_attachment=fname != "assurance_report.html")
+
+    return app
+
+
+def _page(title: str, body: str) -> str:
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>{html.escape(title)}</title>
+<link rel="stylesheet" href="/static/css/dashboard.css"></head>
+<body><header class="bar"><img src="/static/img/logo.jpg" alt="" class="logo"><b>KAVACH-VISION</b>
+<span class="muted">offline integrity assurance</span></header><main>{body}</main></body></html>"""
+
+
+app = create_app(os.environ.get("KAVACH_RUNS_DIR", "runs"))  # for `flask --app kavach.dashboard.app run` / WSGI servers

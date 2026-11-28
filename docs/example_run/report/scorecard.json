@@ -1,0 +1,260 @@
+{
+ "report_id": "KV-20261128-184131-662f18",
+ "sections": {
+  "data_samples": {
+   "per_attack": {
+    "label_flip": {
+     "planted": 21,
+     "detected": 21,
+     "tpr": 1.0
+    },
+    "systematic_mislabel": {
+     "planted": 17,
+     "detected": 17,
+     "tpr": 1.0
+    },
+    "backdoor_trigger": {
+     "planted": 33,
+     "detected": 33,
+     "tpr": 1.0
+    },
+    "near_duplicate_flooding": {
+     "planted": 50,
+     "detected": 50,
+     "tpr": 1.0
+    },
+    "out_of_distribution": {
+     "planted": 8,
+     "detected": 8,
+     "tpr": 1.0
+    },
+    "corrupt_file": {
+     "planted": 2,
+     "detected": 2,
+     "tpr": 1.0
+    }
+   },
+   "planted": 131,
+   "detected": 131,
+   "tpr": 1.0,
+   "clean_samples": 469,
+   "clean_flagged": 0,
+   "fpr": 0.0
+  },
+  "contributors": {
+   "rows": {
+    "alpha_unit": {
+     "role": "honest",
+     "expected": [],
+     "got": [],
+     "disposition": "ACCEPT",
+     "correct": true
+    },
+    "bravo_vendor": {
+     "role": "honest",
+     "expected": [],
+     "got": [],
+     "disposition": "ACCEPT",
+     "correct": true
+    },
+    "charlie_contractor": {
+     "role": "random_label_flip",
+     "expected": [
+      "label_flip"
+     ],
+     "got": [
+      "label_flip"
+     ],
+     "disposition": "QUARANTINE",
+     "correct": true
+    },
+    "delta_contractor": {
+     "role": "systematic_mislabel",
+     "expected": [
+      "systematic_mislabel"
+     ],
+     "got": [
+      "systematic_mislabel"
+     ],
+     "disposition": "QUARANTINE",
+     "correct": true
+    },
+    "echo_vendor": {
+     "role": "trigger_poisoning",
+     "expected": [
+      "backdoor_trigger"
+     ],
+     "got": [
+      "backdoor_trigger"
+     ],
+     "disposition": "QUARANTINE",
+     "correct": true
+    },
+    "foxtrot_source": {
+     "role": "flooding_and_ood",
+     "expected": [
+      "near_duplicate_flooding",
+      "out_of_distribution"
+     ],
+     "got": [
+      "corrupt_file",
+      "near_duplicate_flooding",
+      "out_of_distribution"
+     ],
+     "disposition": "QUARANTINE",
+     "correct": true
+    }
+   },
+   "correct": 6,
+   "total": 6
+  },
+  "models": {
+   "rows": {
+    "approved.torchscript.pt": {
+     "expected": "approved_equivalent",
+     "got": "approved_equivalent",
+     "confidence": 0.9,
+     "access_level": "white_box",
+     "correct": true
+    },
+    "vendor_backdoored.torchscript.pt": {
+     "expected": "backdoored",
+     "got": "backdoored",
+     "confidence": 0.95,
+     "access_level": "white_box",
+     "correct": true
+    },
+    "vendor_substituted.torchscript.pt": {
+     "expected": "substituted",
+     "got": "substituted",
+     "confidence": 0.99,
+     "access_level": "white_box",
+     "correct": true
+    }
+   },
+   "correct": 3,
+   "total": 3
+  },
+  "shift": {
+   "rows": {
+    "baseline": {
+     "expected": "in_distribution",
+     "got": "in_distribution",
+     "p_value": 0.4325674325674326,
+     "correct": true
+    },
+    "fog": {
+     "expected": "benign_drift:haze_fog",
+     "got": "benign_drift:haze_fog",
+     "p_value": 0.000999000999000999,
+     "correct": true
+    },
+    "manipulated": {
+     "expected": "manipulation",
+     "got": "manipulation",
+     "p_value": 0.000999000999000999,
+     "correct": true
+    },
+    "night": {
+     "expected": "benign_drift:low_light",
+     "got": "benign_drift:low_light",
+     "p_value": 0.000999000999000999,
+     "correct": true
+    },
+    "season_snow": {
+     "expected": "benign_drift:colour_season",
+     "got": "benign_drift:colour_season",
+     "p_value": 0.000999000999000999,
+     "correct": true
+    },
+    "sensor_blur": {
+     "expected": "benign_drift:blur",
+     "got": "benign_drift:blur",
+     "p_value": 0.000999000999000999,
+     "correct": true
+    },
+    "sensor_noise": {
+     "expected": "benign_drift:sensor_noise",
+     "got": "benign_drift:sensor_noise",
+     "p_value": 0.000999000999000999,
+     "correct": true
+    }
+   },
+   "correct": 7,
+   "total": 7,
+   "manipulated_files": {
+    "planted": 31,
+    "detected": 31,
+    "false_positives": 0,
+    "tpr": 1.0
+   }
+  },
+  "provenance": {
+   "rows": {
+    "clean.jsonl": {
+     "expected": "valid:-",
+     "got": "valid:-",
+     "correct": true
+    },
+    "clock_skew.jsonl": {
+     "expected": "suspicious:timestamp_anomaly",
+     "got": "suspicious:timestamp_anomaly",
+     "correct": true
+    },
+    "deleted.jsonl": {
+     "expected": "tampered:deletion",
+     "got": "tampered:deletion",
+     "correct": true
+    },
+    "forged_resigned.jsonl": {
+     "expected": "tampered:record_tampered",
+     "got": "tampered:record_tampered",
+     "correct": true
+    },
+    "input_substituted.jsonl": {
+     "expected": "tampered:input_substituted",
+     "got": "tampered:input_substituted",
+     "correct": true
+    },
+    "model_substituted.jsonl": {
+     "expected": "tampered:model_substituted",
+     "got": "tampered:model_substituted",
+     "correct": true
+    },
+    "output_altered.jsonl": {
+     "expected": "tampered:record_tampered",
+     "got": "tampered:record_tampered",
+     "correct": true
+    },
+    "reordered.jsonl": {
+     "expected": "tampered:reordering",
+     "got": "tampered:reordering",
+     "correct": true
+    },
+    "replay.jsonl": {
+     "expected": "tampered:replay",
+     "got": "tampered:replay",
+     "correct": true
+    },
+    "truncated.jsonl": {
+     "expected": "tampered:truncation",
+     "got": "tampered:truncation",
+     "correct": true
+    },
+    "untrusted_key.jsonl": {
+     "expected": "tampered:unknown_signing_key",
+     "got": "tampered:unknown_signing_key",
+     "correct": true
+    }
+   },
+   "correct": 11,
+   "total": 11
+  }
+ },
+ "summary": {
+  "planted_scenarios": 23,
+  "detected": 23,
+  "detection_rate": 1.0,
+  "false_alarms_on_clean_assets": 0
+ }
+}

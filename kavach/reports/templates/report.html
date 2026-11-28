@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KAVACH-VISION Assurance Report {{ r.report_id }}</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#17202a;--muted:#5d6b7a;--line:#dde2e8;--acc:#1f4e79;
+--accept:#1e7d4f;--accept-bg:#e3f4ea;--review:#9a6700;--review-bg:#fff4d6;--quar:#b42318;--quar-bg:#fde8e7}
+@media (prefers-color-scheme:dark){:root{--bg:#0f1418;--card:#171e24;--ink:#e6ebf0;--muted:#97a6b5;--line:#2a343d;
+--acc:#7fb2e5;--accept:#6fd3a0;--accept-bg:#143024;--review:#f2c14e;--review-bg:#352a10;--quar:#ff8a80;--quar-bg:#3a1714}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:1180px;margin:0 auto;padding:24px 16px 64px}
+header.top{display:flex;gap:16px;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;margin-bottom:16px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:28px 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line)}
+h3{font-size:15px;margin:16px 0 8px}.muted{color:var(--muted)}.mono{font-family:ui-monospace,Consolas,monospace;font-size:12px;word-break:break-all}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin:10px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}
+.pill{display:inline-block;border-radius:999px;padding:2px 10px;font-weight:600;font-size:12px;letter-spacing:.02em}
+.ACCEPT{color:var(--accept);background:var(--accept-bg)}.REVIEW{color:var(--review);background:var(--review-bg)}
+.QUARANTINE{color:var(--quar);background:var(--quar-bg)}.big{font-size:16px;padding:4px 14px}
+table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:600;font-size:12px}.scroll{overflow-x:auto}
+details{margin:6px 0}summary{cursor:pointer;font-weight:600}
+.finding{border-left:4px solid var(--line);padding:8px 12px;margin:8px 0;background:var(--card);border-radius:0 8px 8px 0}
+.finding.QUARANTINE{border-left-color:var(--quar);background:var(--card)}.finding.REVIEW{border-left-color:var(--review);background:var(--card)}
+.finding.ACCEPT{border-left-color:var(--accept);background:var(--card)}
+.finding .meta{color:var(--muted);font-size:12px}.ev img{max-width:100%;border:1px solid var(--line);border-radius:6px;margin-top:6px}
+.override{margin-top:6px;font-size:12px;padding:6px 8px;border-radius:6px;background:var(--bg)}
+form.sign{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}form.sign input,form.sign select{font:inherit;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+form.sign button{font:inherit;padding:4px 12px;border-radius:6px;border:1px solid var(--acc);background:var(--acc);color:var(--card);cursor:pointer}
+ul.tight{margin:4px 0;padding-left:18px}
+@media print{body{background:#fff}.card,.finding{break-inside:avoid}form.sign{display:none}}
+</style>
+</head>
+<body><main>
+<header class="top">
+  <div>
+    <h1>KAVACH-VISION assurance report</h1>
+    <div class="muted">Report <span class="mono">{{ r.report_id }}</span> · generated {{ r.generated_at }} · schema {{ r.schema_version }}</div>
+  </div>
+  <div style="text-align:right">
+    <div>Overall: <span class="pill big {{ eff.overall }}">{{ eff.overall }}</span>
+    {% if eff.overall != r.overall_disposition %}<div class="muted">(system: {{ r.overall_disposition }}; analyst override)</div>{% endif %}</div>
+    <div class="muted">combined risk {{ "%.2f"|format(r.overall_risk_score) }}</div>
+  </div>
+</header>
+
+{% if interactive %}
+<div class="card"><b>Overall sign-off</b>
+<form class="sign" method="post" action="{{ signoff_url }}">
+<input type="hidden" name="finding_id" value="">
+<select name="decision">{% for d in ["ACCEPT","REVIEW","QUARANTINE"] %}<option {% if d==eff.overall %}selected{% endif %}>{{ d }}</option>{% endfor %}</select>
+<input name="analyst" placeholder="analyst name" required><input name="reason" placeholder="reason (required)" size="40" required>
+<button type="submit">Record decision</button></form></div>
+{% endif %}
+
+<h2>Summary by module</h2>
+<div class="grid">
+{% for key, title in [("data_integrity","Training data"),("model_integrity","Models"),("distribution_shift","Distribution shift"),("inference_provenance","Inference provenance")] %}
+  {% set s = r.module_summaries.get(key) %}
+  <div class="card"><div class="muted">{{ title }}</div>
+  {% if s %}<div style="margin:4px 0"><span class="pill {{ s.disposition }}">{{ s.disposition }}</span> <span class="muted">risk {{ "%.2f"|format(s.risk) }}</span></div>
+  {% if key=="data_integrity" %}{{ s.objects }} objects · {{ s.sources|length }} sources · features: {{ s.feature_tier }}
+  {% elif key=="model_integrity" %}{{ s.models|length }} model(s) vetted
+  {% elif key=="distribution_shift" %}{{ s.batches|length }} batch(es)
+  {% else %}{{ s.logs|length }} log(s){% endif %}
+  {% else %}<div class="muted">not assessed</div>{% endif %}</div>
+{% endfor %}
+</div>
+
+{% if card %}
+<h2>Detection scorecard (lab ground truth)</h2>
+<div class="card"><b>{{ card.summary.detected }}/{{ card.summary.planted_scenarios }}</b> planted attack scenarios detected,
+<b>{{ card.summary.false_alarms_on_clean_assets }}</b> false alarms on clean assets.
+{% if card.sections.data_samples %} Sample-level TPR {{ card.sections.data_samples.tpr }}, FPR {{ card.sections.data_samples.fpr }}.{% endif %}</div>
+{% endif %}
+
+{% set d = r.module_summaries.get("data_integrity") %}
+{% if d %}
+<h2>Training data: source risk</h2>
+<div class="card scroll"><table><tr><th>contributor</th><th>disposition</th><th>risk</th><th>attack classes</th><th>flagged / files</th><th>breakdown</th></tr>
+{% for s in r.source_risk %}<tr><td>{{ s.contributor }}</td><td><span class="pill {{ s.disposition }}">{{ s.disposition }}</span></td>
+<td>{{ "%.2f"|format(s.risk_score) }}</td><td>{{ s.attack_classes|join(", ") or "–" }}</td><td>{{ s.flagged_samples }} / {{ s.samples }}</td>
+<td class="muted">{% for k,v in s.breakdown.items() %}{{ k }} {{ v }}{% if not loop.last %}, {% endif %}{% endfor %}</td></tr>{% endfor %}
+</table></div>
+{% endif %}
+
+{% set m = r.module_summaries.get("model_integrity") %}
+{% if m %}
+<h2>Models</h2>
+<div class="card scroll"><table><tr><th>model</th><th>verdict</th><th>disposition</th><th>confidence</th><th>access</th></tr>
+{% for name, x in m.models.items() %}<tr><td class="mono">{{ name }}</td><td>{{ x.verdict }}</td><td><span class="pill {{ x.disposition }}">{{ x.disposition }}</span></td>
+<td>{{ "%.2f"|format(x.confidence) }}</td><td>{{ x.access_level }}</td></tr>{% endfor %}</table></div>
+{% endif %}
+
+{% set sh = r.module_summaries.get("distribution_shift") %}
+{% if sh %}
+<h2>Distribution shift</h2>
+<div class="card scroll"><table><tr><th>batch</th><th>verdict</th><th>disposition</th><th>p-value</th><th>conditions</th><th>affected files</th></tr>
+{% for name, x in sh.batches.items() %}<tr><td>{{ name }}</td><td>{{ x.verdict }}</td><td><span class="pill {{ x.disposition }}">{{ x.disposition }}</span></td>
+<td>{{ "%.4f"|format(x.p_value) }}</td><td>{{ x.conditions|join(", ") or "–" }}</td><td>{{ x.affected_files }}</td></tr>{% endfor %}</table></div>
+{% endif %}
+
+{% set pv = r.module_summaries.get("inference_provenance") %}
+{% if pv %}
+<h2>Inference provenance</h2>
+<div class="card scroll"><table><tr><th>log</th><th>verdict</th><th>disposition</th><th>records</th><th>problems</th></tr>
+{% for name, x in pv.logs.items() %}<tr><td class="mono">{{ name }}</td><td>{{ x.verdict }}</td><td><span class="pill {{ x.disposition }}">{{ x.disposition }}</span></td>
+<td>{{ x.records }}</td><td>{{ x.categories|join(", ") or "–" }}</td></tr>{% endfor %}</table></div>
+{% endif %}
+
+<h2>Findings</h2>
+<p class="muted">Every flag carries a reason, evidence, confidence, severity, affected asset and disposition. Sample- and record-level findings are grouped under their module.</p>
+{% for mod, title in [("data_integrity","Training data"),("model_integrity","Models"),("distribution_shift","Distribution shift"),("inference_provenance","Inference provenance")] %}
+{% set fs = groups.get(mod, {}) %}
+{% if fs %}
+<h3>{{ title }}</h3>
+{% for f in fs.main %}{{ finding(f) }}{% endfor %}
+{% if fs.detail %}<details><summary>{{ fs.detail|length }} sample / record-level findings</summary>
+{% for f in fs.detail %}{{ finding(f) }}{% endfor %}</details>{% endif %}
+{% endif %}
+{% endfor %}
+
+{% if eff.decisions %}
+<h2>Analyst decisions (from the signed audit chain)</h2>
+<div class="card scroll"><table><tr><th>#</th><th>time</th><th>analyst</th><th>target</th><th>original → decision</th><th>reason</th><th>key</th></tr>
+{% for x in eff.decisions %}<tr><td>{{ x.sequence }}</td><td>{{ x.timestamp }}</td><td>{{ x.analyst }}</td><td class="mono">{{ x.target }}</td>
+<td>{{ x.original_disposition }} → <span class="pill {{ x.decision }}">{{ x.decision }}</span></td><td>{{ x.reason }}</td><td class="mono">{{ x.key_id }}</td></tr>{% endfor %}</table></div>
+{% endif %}
+
+<h2>Capabilities</h2>
+<details><summary>{{ r.capabilities|length }} checks ({{ r.capabilities|selectattr("status","equalto","ran")|list|length }} ran)</summary>
+<div class="card scroll"><table><tr><th>capability</th><th>status</th><th>access</th><th>detail</th></tr>
+{% for c in r.capabilities %}<tr><td class="mono">{{ c.capability }}</td><td>{{ c.status }}</td><td>{{ c.access_level or "–" }}</td><td class="muted">{{ c.detail }}</td></tr>{% endfor %}
+</table></div></details>
+
+<h2>Coverage statement</h2>
+<div class="grid">
+{% for k, t in [("supported_attacks","Supported attacks"),("assumptions","Assumptions"),("known_limitations","Known limitations"),("unsupported","Not supported")] %}
+<div class="card"><b>{{ t }}</b><ul class="tight">{% for x in r.coverage[k] %}<li>{{ x }}</li>{% endfor %}</ul></div>{% endfor %}
+</div>
+
+<h2>Inputs and audit</h2>
+<div class="card"><table>
+{% for k, v in r.inputs.items() %}{% if v %}<tr><th>{{ k }}</th><td class="mono">{% if v is mapping %}{{ v.path }} · {{ v.sha256 or v.tree_sha256 }}{% else %}{% for x in v %}{{ x.path }} · {{ x.sha256 or x.tree_sha256 }}<br>{% endfor %}{% endif %}</td></tr>{% endif %}{% endfor %}
+<tr><th>audit chain</th><td class="mono">{{ r.audit.entries }} entries · head {{ r.audit.head_hash }} · key {{ r.audit.key_id }}</td></tr>
+<tr><th>report digest</th><td class="mono">{{ r.audit.report_sha256 }}</td></tr>
+<tr><th>chain status</th><td>{{ eff.chain_status }}{% for p in eff.chain_problems %}<br><span class="QUARANTINE pill">{{ p }}</span>{% endfor %}</td></tr>
+</table></div>
+</main></body></html>

@@ -1,6 +1,6 @@
 # KAVACH-VISION v2: Handoff / Transfer Document
 
-Read this first when continuing the project in a new session. Last updated at the end of **Phase 4** (branch `kavach-v2`).
+Read this first when continuing the project in a new session. Last updated at the end of **Phase 5** (all planned phases complete) (branch `kavach-v2`).
 
 ---
 
@@ -63,6 +63,7 @@ Source code, architecture and setup notes, **assurance-report schema**, **reprod
 | `reference/` | 300 clean images: **reference battery** and **declared reference distribution** |
 | `models/` | `approved`, `vendor_backdoored`, `vendor_substituted`, each as `.pth`, `.torchscript.pt`, `.onnx`, `.model.json` |
 | `field/<batch>/` (COCO) | 120 images each: `baseline`, `night`, `fog`, `sensor_blur`, `sensor_noise`, `season_snow` (benign drift), `manipulated` (12% trigger stamps + 12% adversarial patches) |
+| `provenance/` | Lab signer keys, `logs/` (clean + 10 tampered signed inference logs with anchors), `inputs_substituted/`, `manifest.json` (inputs dir per log) |
 | `ground_truth.json` | **Answer key, only for scoring. Detectors must never read it.** |
 
 Contributors: `alpha_unit`, `bravo_vendor` (honest); `charlie_contractor` (30% random label flips); `delta_contractor` (all tanks labelled truck); `echo_vendor` (40% of non-car images get the trigger and are relabelled `civilian_car`); `foxtrot_source` (45 near-dups + 5 exact dups of other contributors' images, 8 OOD, 2 corrupt files).
@@ -118,10 +119,27 @@ Model facts (seed 7, torch 2.15.0+cpu): approved acc 0.993 / trigger ASR 0.000; 
 - CLI: `kavach keygen --key-dir D` (refuses to overwrite), `kavach infer --model M --inputs I --log L [--key-dir D] [--checkpoint-every N] [--limit K]`, `kavach verify-provenance --log L1 [L2 ...] --trusted-keys D [--inputs I] [--approved-model A] [--reexecute M] [--anchor F] [--out R]` (exit code 2 if any log is not valid; without `--log` it verifies the pipeline's chain).
 - Tests: `tests/test_provenance.py` (20); the determinism test also compares two provenance logs. **79 tests pass**, ~8 min.
 
-### Known v1 problems still in the tree (to be replaced in later phases)
-- `kavach/core/risk.py` overwrites module dispositions. `kavach/pipeline.py` and `kavach/reports/generator.py` use the old dict findings, not the schema.
-- Dashboard (`kavach/dashboard/`) and `vercel-frontend/` (a duplicate) still point at the old `demo_data/`, and the logo is in `kavach/dashboard/static/img/`. Rebuild in Phase 5 and delete `demo_data/` and `vercel-frontend/` then.
-- `CryptoEngine` (audit trail only now) keeps keys in `~/.kavach/keys` (unencrypted, no key ID). Phase 5 should move the audit chain onto `kavach.provenance.keys` (key ID, encryption, checkpoints/anchor).
+### Phase 5: DONE (governance, reporting, UI, docs)
+- `kavach/governance/`:
+  - `assess.py`: `AssessConfig` + `run_assessment()` runs every configured module (each optional; missing ones are `skipped` capabilities) into one schema-valid `AssuranceReport`: findings, prefixed capabilities (`data.*`, `model[file].*`, `shift[batch].*`, `provenance[log].*`), `source_risk`, `module_summaries`, input digests (files sha256, dirs tree hash), merged coverage, `audit` block (chain head + `report_sha256` = digest of the report with the audit block emptied). `ASSESSMENT_STARTED` / `_COMPLETED` audit entries.
+  - `risk.py`: never overwrites module dispositions; overall = worst; module risk = confidence x (1 / 0.5 / 0.05 residual); overall risk = 1 - prod(1 - r). `kavach/core/risk.py` re-exports it.
+  - `coverage.py`: merged coverage from the four module statements + global assumptions/unsupported; `docs/COVERAGE.md` is generated (`kavach coverage --out docs/COVERAGE.md`; a test checks it is current).
+  - `bundle.py`: `bundle.zip` = report JSON/HTML(/PDF), scorecard, evidence, audit chain + signed anchor, public keys, `MANIFEST.json` (sha256 + size per file, report id/digest, audit head, key id) + `MANIFEST.sig` (Ed25519). `verify_bundle()` checks signature/trust, every digest, added/missing files, the audit chain + anchor (truncation), report digest and the matching `ASSESSMENT_COMPLETED` entry. Fixed zip timestamps.
+  - `signoff.py`: `record_decision()` appends a signed `ANALYST_DECISION` (report id + digest, target finding or overall, original -> decision, sign_off/override, analyst, mandatory reason, analyst key id). `effective_dispositions()` replays the **verified** chain (latest per target wins; an unverifiable chain applies nothing). Reports are never edited.
+  - `run.py`: `write_run()` writes `report/`, `audit/`, `evidence/`, `bundle.zip`; `rewrite_html()` / `rebundle()` after decisions. `cli.py`: handlers for `assess`, `lab assess`, `verify-bundle`, `signoff`, `coverage`, `dashboard`.
+- Audit trail (`kavach/audit/trail.py`) moved onto `kavach.provenance.keys` (key IDs, optional encryption): entries carry `key_id`, signature over `current_hash`; `verify_audit_file()` reports **all** problems (sequence, links, hash, signature, untrusted key) and checks an anchor; `head()` / `anchor()`. `CryptoEngine` signing now uses the same keys (v1 `~/.kavach/keys` unused).
+- Reports: `kavach/reports/templates/report.html` (Jinja2, self-contained, light/dark, print CSS, evidence PNGs embedded as data URIs, sample/record findings collapsed per module, analyst decisions, capabilities, coverage, inputs + audit); `generator.render_html()`, `render_pdf()` (WeasyPrint optional).
+- Dashboard rebuilt (`kavach/dashboard/app.py`, `create_app(runs_dir, key_dir)`, `kavach dashboard --runs-dir runs`, 127.0.0.1:8050): runs list with effective disposition / scorecard / chain status, report pages with sign-off forms (POST records a signed decision, re-renders HTML, re-bundles), `/verify` JSON, downloads. Old JS/CSS/templates, `demo_data/`, `vercel-frontend/`, `deploy.ps1` and flask-cors removed (logo kept).
+- Lab: `kavach/lab/scorecard.py` (the only code besides the builder that reads `ground_truth.json`; scores a finished report: sample TPR/FPR per attack, contributors, models, shift batches + manipulated files, provenance scenarios); `kavach/lab/run.py` (`kavach lab assess`; logs' inputs come from `lab_data/provenance/manifest.json`, cross-log replay registry off because the scenario logs are variants of one stream). Lab result: **23/23 planted scenarios detected, 0 false alarms**; sample TPR 1.0, FPR 0/469; 6/6 contributors, 3/3 models, 7/7 batches (31/31 manipulated files), 11/11 logs. ~2.5 min.
+- Provenance fix found by the joint run: a cross-log replay is flagged but the entry still goes through the other checks (previously it masked e.g. input substitution).
+- Committed example run `docs/example_run/` (report JSON/HTML, scorecard, audit chain, `bundle.zip`, the example signer's **public** key; private key not committed); `kavach verify-bundle docs/example_run/bundle.zip --trusted-keys docs/example_run/keys` -> VALID (tested).
+- README and ARCHITECTURE rewritten. Tests: `tests/test_governance.py` (11). **90 tests pass**, ~10 min.
+- Fix found by the dashboard test: re-sealing a bundle after an analyst decision carries forward earlier signers' public keys (`bundled_keys`), otherwise the system-signed part of the chain became unverifiable.
+
+### Known gaps / ideas for later
+- Object-detection heads (boxes) are not assessed; only classification outputs.
+- Analyst identity is the signing key; there is no user management in the dashboard (local tool, binds to 127.0.0.1).
+- Real-world validation beyond the procedural lab (e.g. a public dataset with planted attacks) would strengthen the evidence.
 
 ---
 
@@ -140,7 +158,7 @@ Richer features (brightness, contrast, colour stats, sharpness/Laplacian varianc
 ### Phase 4: Provenance hardening: DONE (see section 3; the original plan is kept below)
 A real inference wrapper (`kavach infer`) that runs the model and writes signed records (key ID, sequence, nonce, timestamp, previous hash, input/model/preproc/config/output hashes). The verifier re-hashes the actual files and detects alteration, substitution, replay, reordering, deletion and truncation (signed chain-head checkpoints), plus timestamp-window checks. The lab generates clean and tampered record logs with ground truth.
 
-### Phase 5: Governance, reporting, UI, docs (NEXT)
+### Phase 5: Governance, reporting, UI, docs: DONE (see section 3)
 A risk engine that respects module dispositions; `kavach assess` producing a schema-valid JSON + HTML/PDF report and the audit chain; a generated coverage statement; a **detection scorecard** (each planted attack vs detected, TPR/FPR from `ground_truth.json`); an **offline-verifiable signed evidence bundle**; analyst sign-off/override recorded in the audit chain; one rebuilt dashboard; rewritten README and ARCHITECTURE; a committed reproducible audit log from a lab run.
 
 ---

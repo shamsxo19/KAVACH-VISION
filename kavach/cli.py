@@ -82,6 +82,49 @@ def main():
     p_lab_build = lab_sub.add_parser('build', help="Generate all lab artifacts with known ground truth")
     p_lab_build.add_argument('--out', default='lab_data')
     p_lab_build.add_argument('--seed', type=int, default=7)
+    p_lab_assess = lab_sub.add_parser('assess', help="Assess the whole lab and score it against the ground truth")
+    p_lab_assess.add_argument('--lab', default='lab_data')
+    p_lab_assess.add_argument('--out-dir', default='runs/lab')
+    p_lab_assess.add_argument('--black-box', action='store_true')
+    p_lab_assess.add_argument('--key-dir', help="Signing key directory (default: $KAVACH_KEY_DIR)")
+
+    # assess (governance)
+    p_as = subparsers.add_parser('assess', help="Run every configured module and write a signed assurance run")
+    p_as.add_argument('--out-dir', required=True)
+    p_as.add_argument('--dataset', help="Contributed COCO/YOLO dataset")
+    p_as.add_argument('--reference', help="Trusted labelled set: reference battery and declared distribution")
+    p_as.add_argument('--approved-model', help="Approved model (reference for models, provenance binding)")
+    p_as.add_argument('--trusted-model', help="Model for data-integrity features (default: --approved-model)")
+    p_as.add_argument('--model', nargs='*', default=[], help="Candidate model(s) to vet")
+    p_as.add_argument('--black-box', action='store_true')
+    p_as.add_argument('--field', nargs='*', default=[], help="Operational batch(es) for the shift module")
+    p_as.add_argument('--log', nargs='*', default=[], help="Inference log(s); use LOG=INPUTS_DIR to give each its inputs")
+    p_as.add_argument('--inputs', help="Default inputs directory for the logs")
+    p_as.add_argument('--trusted-keys', nargs='*', default=[])
+    p_as.add_argument('--reexecute', action='store_true', help="Re-run the approved model on logged inputs")
+    p_as.add_argument('--key-dir', help="Signing key for the audit chain and bundle")
+
+    p_vb = subparsers.add_parser('verify-bundle', help="Verify a signed evidence bundle offline")
+    p_vb.add_argument('bundle')
+    p_vb.add_argument('--trusted-keys', nargs='*', default=[])
+
+    p_so = subparsers.add_parser('signoff', help="Record an analyst sign-off / override in a run's audit chain")
+    p_so.add_argument('--run-dir', required=True)
+    p_so.add_argument('--decision', required=True, choices=["ACCEPT", "REVIEW", "QUARANTINE"])
+    p_so.add_argument('--analyst', required=True)
+    p_so.add_argument('--reason', required=True)
+    p_so.add_argument('--finding', help="Finding ID (omit for the overall disposition)")
+    p_so.add_argument('--key-dir', help="The analyst's signing key directory")
+    p_so.add_argument('--trusted-keys', nargs='*', default=[], help="Keys trusted when re-rendering the report")
+
+    p_cov = subparsers.add_parser('coverage', help="Write the generated coverage statement (Markdown)")
+    p_cov.add_argument('--out')
+
+    p_dash = subparsers.add_parser('dashboard', help="Local analyst dashboard over a directory of runs")
+    p_dash.add_argument('--runs-dir', default='runs')
+    p_dash.add_argument('--host', default='127.0.0.1')
+    p_dash.add_argument('--port', type=int, default=8050)
+    p_dash.add_argument('--key-dir', help="Analyst signing key used for sign-offs")
 
     # schema
     p_schema = subparsers.add_parser('schema', help="Print the assurance-report JSON Schema")
@@ -92,6 +135,11 @@ def main():
     print("=" * 60, file=sys.stderr)
     print(" KAVACH-VISION - Computer Vision Integrity Assurance Framework ", file=sys.stderr)
     print("=" * 60, file=sys.stderr)
+
+    if args.command in ("assess", "verify-bundle", "signoff", "coverage", "dashboard") or (
+            args.command == "lab" and args.lab_command == "assess"):
+        from kavach.governance.cli import dispatch
+        sys.exit(dispatch(args, parser))
 
     if args.command == 'run-pipeline':
         report = run_pipeline(args.dataset, args.model, args.operational_dataset, args.reference_model,

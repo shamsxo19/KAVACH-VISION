@@ -182,12 +182,13 @@ def verify_log(log_path: str, trusted: TrustedKeys, inputs_root: str | None = No
         if registry is not None:
             prev = registry.get(e.get("nonce"))
             if prev is not None and prev[0] != os.path.abspath(log_path):
+                # flagged, but the entry still goes through every other check (it is authentic, just reused)
                 add("replay", f"Entry {e['sequence']} also appears in {os.path.basename(prev[0])}",
                     "The same nonce is present in another verified log: cross-log replay.", [e["sequence"]],
                     {"line": x["line"], "other_log": os.path.basename(prev[0]), "nonce": e.get("nonce")},
                     method="cross-log nonce registry", rid=f"{name}@line{x['line']}")
-                continue
-            registry[e.get("nonce")] = (os.path.abspath(log_path), e["sequence"])
+            else:
+                registry[e.get("nonce")] = (os.path.abspath(log_path), e["sequence"])
         seen_nonce[e.get("nonce")] = x
         seen_hash[e["record_hash"]] = x
         good.append(x)
