@@ -11,11 +11,7 @@ from kavach.schema import (AccessLevel, Asset, AssetType, AssuranceReport, Capab
                            Disposition, Evidence, Finding, Module, Severity, report_json_schema)
 
 
-@pytest.fixture(scope="module")
-def lab(tmp_path_factory):
-    out = tmp_path_factory.mktemp("lab") / "lab_data"
-    truth = build_lab(str(out), seed=7, quiet=True)
-    return str(out), truth
+# the `lab` fixture (built once per session) lives in conftest.py
 
 
 def _digest(path):

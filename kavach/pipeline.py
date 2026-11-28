@@ -14,7 +14,9 @@ def run_pipeline(
     reference_model_path=None,
     inference_image_path=None,
     preproc_config=None,
-    infer_config=None
+    infer_config=None,
+    reference_battery_path=None,
+    force_black_box=False,
 ):
     logger = AuditLogger()
     print("[*] Initializing KAVACH-VISION Assurance Pipeline...")
@@ -25,7 +27,8 @@ def run_pipeline(
     
     # 2. Model Integrity
     model_assessor = ModelIntegrityAssessor(logger)
-    model_report = model_assessor.evaluate_model(model_path, reference_path=reference_model_path)
+    model_report = model_assessor.evaluate_model(model_path, reference_path=reference_model_path,
+                                                 battery_dir=reference_battery_path, force_black_box=force_black_box)
     
     # 3. Distribution Shift
     shift_report = {"status": "NOT_ASSESSED", "findings": []}

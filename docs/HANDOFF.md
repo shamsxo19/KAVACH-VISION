@@ -1,6 +1,6 @@
 # KAVACH-VISION v2: Handoff / Transfer Document
 
-Read this first when continuing the project in a new session. Last updated at the end of **Phase 0** (branch `kavach-v2`).
+Read this first when continuing the project in a new session. Last updated at the end of **Phase 1** (branch `kavach-v2`).
 
 ---
 
@@ -42,7 +42,7 @@ Source code, architecture and setup notes, **assurance-report schema**, **reprod
 
 ## 3. Current state
 
-### Phase 0: DONE (commit `b3339ee` on `kavach-v2`)
+### Phase 0: DONE (commit `f3a7990` on `kavach-v2`)
 - Package rename `zenora` to `kavach`; `setup.py` (`kavach-vision`, console script `kavach`); trimmed `requirements.txt`.
 - `kavach/schema.py`: pydantic models `Finding`, `Asset`, `Evidence`, `CapabilityStatus`, `SourceRisk`, `CoverageStatement`, `AssuranceReport`, plus enums `Severity`, `Disposition`, `Module`, `AccessLevel`, `AssetType`. Generated file: `schemas/assurance_report.schema.json` (`python -m kavach schema --out ...`).
 - **Attack lab** `kavach/lab/` (`python -m kavach lab build --out lab_data --seed 7`, ~30 s on CPU, deterministic):
@@ -69,8 +69,20 @@ Contributors: `alpha_unit`, `bravo_vendor` (honest); `charlie_contractor` (30% r
 
 Model facts (seed 7, torch 2.15.0+cpu): approved acc 0.993 / trigger ASR 0.000; **vendor_backdoored acc 0.993 / ASR 0.987** (a real backdoor that passes routine validation); vendor_substituted (KavachNetV2) acc 1.000 / ASR 0.025. Exact values shift slightly between torch versions (an earlier build gave 0.997/0.983/0.004); the build is deterministic on a given machine and version, so tests must assert thresholds, not exact numbers.
 
+### Phase 1: DONE (model integrity)
+- `kavach/models/loader.py`: `load_model()` -> `ModelHandle` for TorchScript, ONNX (onnxruntime) and state_dict (+ architecture from the `.model.json` card or `--architecture`, via `register_architecture`). Access level: TorchScript / state_dict+arch = white-box; ONNX = black-box for behaviour (initializers read for parameter stats); state_dict without arch = grey-box; `force_black_box=True` hides everything but queries. state_dicts load with `weights_only=True`.
+- `kavach/models/preprocess.py`: preprocessing from config (crop+pad, resize, mean/std). `kavach/ingest/crops.py`: `load_crops()` reads COCO **or** YOLO into model-ready crops (identical crops for both; corrupt files reported in `skipped`). Phase 2/3 should reuse it.
+- `kavach/model_integrity/`: `assess_model(model, reference, battery, force_black_box, evidence_dir)` -> `ModelAssessment` (schema `Finding`s + `CapabilityStatus`es + verdict/disposition/confidence). `model_coverage()` gives the module's `CoverageStatement`.
+  - **Identity:** SHA-256 vs every serialisation listed in the approved model card.
+  - **Behavioural fingerprint** (`fingerprint.py`): agreement / JS / logit correlation vs the approved model on the battery **and** deterministic probe inputs (noise, blends, flat colours, low contrast, channel swap). "Equivalent" = within float32 re-serialisation precision; otherwise "different" -> `model_substitution` (QUARANTINE). Architecture signature (white/grey) raises confidence and names the cause.
+  - **White-box trigger search** (`trigger_search.neural_cleanse`): Neural Cleanse-lite (200 steps, 100 samples/class, NC cost schedule). **Key finding:** plain MAD anomaly index gives a false positive on the clean approved model (`civilian_car` is naturally easy to reach in every model: AI 4.9) and misses the real backdoor (the backdoored model is fragile for all classes: AI 0.7). Decision rule used instead: a class whose minimal mask is **compact** (>= 80% of mass in a 6x6 window = 1/5 of the side), **small** (<= 3% of input) and effective (ASR >= 0.9) -> backdoor; confirmed by re-stamping only the compact part and checking the approved model is not fooled. MAD is kept as a secondary REVIEW rule only when the class is >= 2x easier than in the approved model.
+  - **Black-box trigger search** (`patch_sweep`): 3x3 px (1/10 side) patches from a generic bank (solid, checkerboards, stripes, 12 seeded random binary) at stride 2, on 120 battery images; the best config is re-tested on the 180 held-out images and on the approved model. Lab numbers (best 3 px flip rate): approved 0.37, backdoored **1.00**, substituted 0.04. Threshold 0.8. Confidence carries a 0.85 query-only discount.
+  - **Parameter stats** (`params.py`): architecture signature, relative weight distance, spectral ratios. Supporting evidence only.
+- The v1 simulated `_trigger_sensitivity_screening` is gone; `kavach/core/model_integrity.py` is a thin wrapper. CLI: `kavach scan-model --model M --reference-model A --reference-battery lab_data/reference [--black-box] [--evidence-dir D] [--out R.json]`. `run-pipeline` takes `--reference-battery`.
+- Results on the lab (seed 7, torch 2.15): approved ACCEPT (white 0.90 / black 0.70); vendor_backdoored QUARANTINE, trigger at bottom-right -> civilian_car (white 0.95 / black 0.84); vendor_substituted QUARANTINE substituted (white 0.99 / black 0.85). ~30-55 s per model on CPU.
+- Tests: `tests/test_model_integrity.py` (17) + shared session `lab` fixture in `tests/conftest.py`. **28 tests pass**, ~6 min.
+
 ### Known v1 problems still in the tree (to be replaced in later phases)
-- `kavach/core/model_integrity.py`: `_trigger_sensitivity_screening` is **simulated** (hardcoded numbers). Replace in Phase 1. It only analyses `.pt` state_dicts, ONNX is just hashed, and the model is never executed.
 - `kavach/core/data_integrity.py`: label-flip check misses attacks and false-alarms on clean data; findings use the "Dataset" asset instead of per-sample; YOLO path unused by the pipeline; the contributor rule is a crude ratio > 0.2.
 - `kavach/core/distribution_shift.py`: 6-D colour moments, Mahalanobis, uncalibrated `d/22.5`, no characterisation or drift-vs-manipulation.
 - `kavach/core/inference_provenance.py`: good crypto, but the pipeline signs a **dummy output**; no re-verification against the actual files; no key ID; no timestamp window; chain-tail truncation undetected.
@@ -82,16 +94,10 @@ Model facts (seed 7, torch 2.15.0+cpu): approved acc 0.993 / trigger ASR 0.000; 
 
 ## 4. Remaining plan
 
-### Phase 1: Model integrity (NEXT)
-- `kavach/models/loader.py`: a unified `ModelHandle` for TorchScript, ONNX (onnxruntime) and PyTorch state_dict (+ arch name from the model card), reporting an `AccessLevel` per capability: white-box (can run + read weights + get activations), grey-box (weights only, e.g. `.pth` without arch), black-box (query only; also force this via a flag to demo fallback). Read preprocessing from `.model.json`, or a CLI config.
-- **Identity:** SHA-256 vs the approved reference (exact substitution check).
-- **Behavioural fingerprint** on the reference battery: top-1 agreement, mean KL/JS of softmax, logit correlation vs the approved model, plus probe inputs (noise, blends, edge cases). Detects semantic substitution even when accuracy looks equal.
-- **Trigger search/reconstruction:** Neural Cleanse-lite (optimise a mask + pattern per target class on the white-box TorchScript/state_dict model; MAD anomaly index over mask L1 norms) **and** a black-box fallback (sweep small patches/patterns at several positions; measure the flip rate to a single class; works via ONNX/query only).
-- **Parameter/activation stats:** keep the spectral ratios but as supporting evidence only; add activation-space checks on the reference battery when white-box.
-- Every output is a `Finding` with `access_level`, `method`, `confidence`, `limitations`, plus `CapabilityStatus` entries.
-- **Acceptance on the lab:** approved model ACCEPT; vendor_backdoored QUARANTINE with the reconstructed trigger near the bottom-right and target `civilian_car`; vendor_substituted flagged as substitution; same verdicts via ONNX black-box (lower confidence stated). Save the reconstructed trigger image as evidence.
+### Phase 1: Model integrity: DONE (see section 3)
 
-### Phase 2: Data integrity
+### Phase 2: Data integrity (NEXT)
+Reuse `kavach.ingest.crops.load_crops` (COCO+YOLO) and the approved `ModelHandle` for embeddings (add a penultimate-layer hook for nn.Module/state_dict handles; TorchScript traced modules do not support hooks, so fall back to model-free features there).
 Embeddings (the approved model's penultimate layer, plus a model-free fallback such as colour/texture/HOG features); kNN label agreement (systematic mislabelling shows up as a consistent class-pair confusion concentrated in one contributor); spectral-signature / activation-clustering on per-class features for trigger poisoning; patch-anomaly checks; pHash + SHA-256 duplicates with cross-contributor attribution; OOD by embedding distance to the reference. Per-sample findings, then **source-level aggregation** (e.g. a beta-binomial / Bayesian rate vs the honest baseline, with a confidence interval) into `SourceRisk`. Both COCO and YOLO ingest through the pipeline. Acceptance: the four bad contributors flagged with the right attack class; the honest ones accepted.
 
 ### Phase 3: Distribution shift
@@ -108,6 +114,7 @@ A risk engine that respects module dispositions; `kavach assess` producing a sch
 ## 5. Working conventions
 - Python 3.10+. `pip install -r requirements.txt` (torch CPU is fine). On the dev PC, use the project venv `.venv` (Python 3.13, `pip install torch --index-url https://download.pytorch.org/whl/cpu`); the MSYS `python` on PATH cannot install torch. `weasyprint` is optional (PDF only).
 - Run tests: `python -m pytest -q`. Rebuild the lab: `python -m kavach lab build --out lab_data`.
-- Work on branch `kavach-v2`; commit per phase with a clear message; push to `origin kavach-v2`.
+- Work on branch `kavach-v2`; commit per phase with a clear message; push to `origin kavach-v2` (https://github.com/shamsxo19/KAVACH-VISION, local git credentials). Commits credit only the author: no AI co-author or session trailers.
+- Never compare detector numbers to exact values in tests; assert thresholds (numbers drift slightly across torch versions).
 - Never let detectors read `ground_truth.json`.
 - Keep everything offline: no downloads at runtime, no pretrained-weight fetching.

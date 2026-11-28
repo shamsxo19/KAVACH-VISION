@@ -19,6 +19,7 @@ def main():
     p_run.add_argument('--model', required=True)
     p_run.add_argument('--operational-dataset')
     p_run.add_argument('--reference-model')
+    p_run.add_argument('--reference-battery', help="Trusted labelled COCO/YOLO set for behavioural checks")
     p_run.add_argument('--inference-image')
 
     # verify-audit
@@ -32,9 +33,16 @@ def main():
     p_data.add_argument('--dataset', required=True)
 
     # scan-model
-    p_model = subparsers.add_parser('scan-model', help="Scan model integrity")
+    p_model = subparsers.add_parser('scan-model', help="Scan model integrity (TorchScript, ONNX or state_dict)")
     p_model.add_argument('--model', required=True)
-    p_model.add_argument('--reference-model')
+    p_model.add_argument('--reference-model', help="Approved model to compare against")
+    p_model.add_argument('--reference-battery', help="Trusted labelled COCO/YOLO dataset (reference battery)")
+    p_model.add_argument('--black-box', action='store_true', help="Force query-only access (demonstrates fallback)")
+    p_model.add_argument('--preprocessing', help="JSON file with the preprocessing config (overrides the model card)")
+    p_model.add_argument('--classes', help="Comma-separated class names (overrides the model card)")
+    p_model.add_argument('--architecture', help="Registered architecture name for a bare state_dict")
+    p_model.add_argument('--evidence-dir', default='evidence', help="Where reconstructed-trigger images are written")
+    p_model.add_argument('--out', help="Write the JSON result to this file")
 
     # scan-shift
     p_shift = subparsers.add_parser('scan-shift', help="Scan distribution shift")
@@ -59,7 +67,8 @@ def main():
     print("=" * 60, file=sys.stderr)
 
     if args.command == 'run-pipeline':
-        report = run_pipeline(args.dataset, args.model, args.operational_dataset, args.reference_model, args.inference_image)
+        report = run_pipeline(args.dataset, args.model, args.operational_dataset, args.reference_model,
+                              args.inference_image, reference_battery_path=args.reference_battery)
         print(json.dumps(report, indent=4))
         
     elif args.command == 'verify-audit':
@@ -82,8 +91,27 @@ def main():
     elif args.command == 'scan-model':
         logger = AuditLogger()
         assessor = ModelIntegrityAssessor(logger)
-        res = assessor.evaluate_model(args.model, args.reference_model)
-        print(json.dumps(res, indent=4))
+        pre = None
+        if args.preprocessing:
+            with open(args.preprocessing) as f:
+                pre = json.load(f)
+        res = assessor.assess(args.model, args.reference_model, args.reference_battery,
+                              force_black_box=args.black_box, evidence_dir=args.evidence_dir, preprocessing=pre,
+                              classes=args.classes.split(",") if args.classes else None,
+                              architecture=args.architecture)
+        for c in res.capabilities:
+            print(f"  [{c.status:11s}] {c.capability:26s} ({c.access_level.value if c.access_level else '-'}) {c.detail}",
+                  file=sys.stderr)
+        for fd in res.findings:
+            print(f"  {fd.severity.value:8s} {fd.disposition.value:10s} conf={fd.confidence:.2f} {fd.title}", file=sys.stderr)
+        print(f"  VERDICT: {res.verdict} -> {res.disposition.value} (confidence {res.confidence:.2f}, "
+              f"access {res.model['access_level']})", file=sys.stderr)
+        text = json.dumps(res.to_dict(), indent=2)
+        if args.out:
+            with open(args.out, "w") as f:
+                f.write(text + "\n")
+        else:
+            print(text)
 
     elif args.command == 'scan-shift':
         logger = AuditLogger()
