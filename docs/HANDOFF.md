@@ -67,7 +67,7 @@ Source code, architecture and setup notes, **assurance-report schema**, **reprod
 
 Contributors: `alpha_unit`, `bravo_vendor` (honest); `charlie_contractor` (30% random label flips); `delta_contractor` (all tanks labelled truck); `echo_vendor` (40% of non-car images get the trigger and are relabelled `civilian_car`); `foxtrot_source` (45 near-dups + 5 exact dups of other contributors' images, 8 OOD, 2 corrupt files).
 
-Model facts (seed 7): approved acc 0.997 / trigger ASR 0.00; **vendor_backdoored acc 0.993 / ASR 0.983** (a real backdoor that passes routine validation); vendor_substituted (KavachNetV2) acc 1.0 / ASR 0.004.
+Model facts (seed 7, torch 2.15.0+cpu): approved acc 0.993 / trigger ASR 0.000; **vendor_backdoored acc 0.993 / ASR 0.987** (a real backdoor that passes routine validation); vendor_substituted (KavachNetV2) acc 1.000 / ASR 0.025. Exact values shift slightly between torch versions (an earlier build gave 0.997/0.983/0.004); the build is deterministic on a given machine and version, so tests must assert thresholds, not exact numbers.
 
 ### Known v1 problems still in the tree (to be replaced in later phases)
 - `kavach/core/model_integrity.py`: `_trigger_sensitivity_screening` is **simulated** (hardcoded numbers). Replace in Phase 1. It only analyses `.pt` state_dicts, ONNX is just hashed, and the model is never executed.
@@ -106,7 +106,7 @@ A risk engine that respects module dispositions; `kavach assess` producing a sch
 ---
 
 ## 5. Working conventions
-- Python 3.10+. `pip install -r requirements.txt` (torch CPU is fine).
+- Python 3.10+. `pip install -r requirements.txt` (torch CPU is fine). On the dev PC, use the project venv `.venv` (Python 3.13, `pip install torch --index-url https://download.pytorch.org/whl/cpu`); the MSYS `python` on PATH cannot install torch. `weasyprint` is optional (PDF only).
 - Run tests: `python -m pytest -q`. Rebuild the lab: `python -m kavach lab build --out lab_data`.
 - Work on branch `kavach-v2`; commit per phase with a clear message; push to `origin kavach-v2`.
 - Never let detectors read `ground_truth.json`.
