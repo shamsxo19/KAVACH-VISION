@@ -1,6 +1,6 @@
 # KAVACH-VISION v2: Handoff / Transfer Document
 
-Read this first when continuing the project in a new session. Last updated at the end of **Phase 3** (branch `kavach-v2`).
+Read this first when continuing the project in a new session. Last updated at the end of **Phase 4** (branch `kavach-v2`).
 
 ---
 
@@ -106,11 +106,22 @@ Model facts (seed 7, torch 2.15.0+cpu): approved acc 0.993 / trigger ASR 0.000; 
 - `kavach/core/distribution_shift.py` is a thin wrapper (v1 removed). CLI: `kavach scan-shift --reference-dataset R --operational-dataset B1 [B2 ...] [--out F]`. The pipeline now uses `--reference-battery` (if given) as the declared reference distribution instead of the contributed dataset.
 - Tests: `tests/test_distribution_shift.py` (12). **59 tests pass**, ~7 min.
 
+### Phase 4: DONE (inference provenance)
+- `kavach/provenance/`:
+  - `keys.py`: Ed25519 `SigningKey` (key ID = SHA-256(raw public key)[:16]; PKCS#8 PEM, encrypted when `KAVACH_KEY_PASSPHRASE` is set; default dir `$KAVACH_KEY_DIR` or `~/.kavach/provenance_keys`) and `TrustedKeys` (public PEMs by key ID; unknown key -> rejected).
+  - `records.py`: `ProvenanceWriter` JSONL stream: signed `stream_start` header (model file/sha/format, preprocessing + inference config and their digests, inputs root), one `inference` entry per output (input file + sha256 + bbox, model/preproc/config digests, output label/index/probabilities rounded to 6 dp, output digest), `checkpoint` every N records and a **final** checkpoint at close. Every entry: stream_id, sequence, UTC timestamp, 128-bit nonce, key_id, previous_hash, record_hash = SHA-256(canonical JSON), Ed25519 signature over record_hash. Close also writes `<log>.anchor.json` (signed chain head: last sequence, head hash, record count) to be stored separately.
+  - `infer.py`: `run_inference(model, inputs, log, key)` = `kavach infer`: COCO/YOLO -> one record per annotated object (model's crop preprocessing); plain folder -> whole image. Re-execution helpers.
+  - `verify.py`: `verify_log(log, trusted, inputs_root, approved_model, anchor="auto", reexecute_model, window)` / `verify_logs` (shared nonce registry for cross-log replay) -> `ProvenanceAssessment` (verdict valid / tampered / suspicious, schema Findings with sequences, capabilities). Checks: hash + signature (record_tampered, names the field), untrusted key (one root-cause finding; if nothing in the log is authentic the structural checks are skipped), stream binding + nonce/record uniqueness (replay), signed sequence order (reordering), sequence gaps + checkpoint counts (deletion), hash links between two valid entries (chain_link_broken), entries after the final checkpoint (chain_extension), truncation (no final checkpoint -> REVIEW; anchor beyond the log end -> QUARANTINE), timestamps (backwards / > now+5 min / outside window -> REVIEW), input re-hash (input_substituted / input_missing), model digest vs every approved serialisation + preprocessing vs the approved card (model_substituted / config_altered), optional re-execution (output_mismatch: catches a signer with the real key that lies).
+- Lab step 5/6 (`kavach/lab/provenance.py`, deterministic key/clock/nonces from the seed): `lab_data/provenance/keys/` (lab signer; private key unencrypted, lab only), `logs/` with clean + 10 scenarios (output_altered, forged_resigned [re-hashed, signed by an attacker key under the lab key ID], input_substituted [+ `inputs_substituted/` with one patched image], model_substituted [vendor_backdoored.onnx], replay [earlier record + record from another stream], reordered, deleted, truncated [last 5 records + final checkpoint, anchor kept], clock_skew [one record 1 h back], untrusted_key). Ground truth `provenance.logs.<name>` = verdict, expected categories, sequences.
+- Results: all 11 scenarios give exactly the expected categories and verdict, pinned to the right sequences; the clean log re-executes; a fully re-signed lying log passes signatures and is caught only by re-execution (by design).
+- `kavach/core/inference_provenance.py`: legacy `ProvenanceTracker` API on the new primitives (key ID, stream, nonce, digests; verification via `verify_log`). The pipeline now signs the **real** model output for `--inference-image` (whole-image prediction), not a dummy.
+- CLI: `kavach keygen --key-dir D` (refuses to overwrite), `kavach infer --model M --inputs I --log L [--key-dir D] [--checkpoint-every N] [--limit K]`, `kavach verify-provenance --log L1 [L2 ...] --trusted-keys D [--inputs I] [--approved-model A] [--reexecute M] [--anchor F] [--out R]` (exit code 2 if any log is not valid; without `--log` it verifies the pipeline's chain).
+- Tests: `tests/test_provenance.py` (20); the determinism test also compares two provenance logs. **79 tests pass**, ~8 min.
+
 ### Known v1 problems still in the tree (to be replaced in later phases)
-- `kavach/core/inference_provenance.py`: good crypto, but the pipeline signs a **dummy output**; no re-verification against the actual files; no key ID; no timestamp window; chain-tail truncation undetected.
 - `kavach/core/risk.py` overwrites module dispositions. `kavach/pipeline.py` and `kavach/reports/generator.py` use the old dict findings, not the schema.
 - Dashboard (`kavach/dashboard/`) and `vercel-frontend/` (a duplicate) still point at the old `demo_data/`, and the logo is in `kavach/dashboard/static/img/`. Rebuild in Phase 5 and delete `demo_data/` and `vercel-frontend/` then.
-- `CryptoEngine` keeps keys in `~/.kavach/keys` (unencrypted, no key ID).
+- `CryptoEngine` (audit trail only now) keeps keys in `~/.kavach/keys` (unencrypted, no key ID). Phase 5 should move the audit chain onto `kavach.provenance.keys` (key ID, encryption, checkpoints/anchor).
 
 ---
 
@@ -126,10 +137,10 @@ Embeddings (the approved model's penultimate layer, plus a model-free fallback s
 Reuse `kavach.data_integrity.features` (`image_features` for whole-image stats incl. native-resolution noise/blur, `make_embedder` for embeddings) and `detectors.hf_energy` / `find_hotspots` for the localised-manipulation side.
 Richer features (brightness, contrast, colour stats, sharpness/Laplacian variance, noise estimate, embeddings). A calibrated score via a **permutation test / MMD p-value** against the reference. **Characterisation** (which factor moved: illumination, blur, noise, colour/season). **Drift vs manipulation:** a global smooth shift across most images means drift; a localised subset with patch-like high-frequency anomalies or trigger matches means manipulation. Acceptance: `baseline` not flagged; each drift batch named correctly; `manipulated` flagged as suspicious with the affected files listed.
 
-### Phase 4: Provenance hardening (NEXT)
+### Phase 4: Provenance hardening: DONE (see section 3; the original plan is kept below)
 A real inference wrapper (`kavach infer`) that runs the model and writes signed records (key ID, sequence, nonce, timestamp, previous hash, input/model/preproc/config/output hashes). The verifier re-hashes the actual files and detects alteration, substitution, replay, reordering, deletion and truncation (signed chain-head checkpoints), plus timestamp-window checks. The lab generates clean and tampered record logs with ground truth.
 
-### Phase 5: Governance, reporting, UI, docs
+### Phase 5: Governance, reporting, UI, docs (NEXT)
 A risk engine that respects module dispositions; `kavach assess` producing a schema-valid JSON + HTML/PDF report and the audit chain; a generated coverage statement; a **detection scorecard** (each planted attack vs detected, TPR/FPR from `ground_truth.json`); an **offline-verifiable signed evidence bundle**; analyst sign-off/override recorded in the audit chain; one rebuilt dashboard; rewritten README and ARCHITECTURE; a committed reproducible audit log from a lab run.
 
 ---

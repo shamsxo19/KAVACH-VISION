@@ -43,15 +43,19 @@ def run_pipeline(
     # 4. Inference Provenance
     prov_record = None
     if inference_image_path and os.path.exists(inference_image_path):
+        from PIL import Image
+        from kavach.models.loader import load_model
+        from kavach.provenance.infer import predict_one
         provenance_tracker = ProvenanceTracker(logger)
-        # In a real pipeline, we would run actual inference here. We simulate the prediction dict.
-        dummy_output = {"class": "tank", "confidence": 0.98, "bbox": [10, 20, 100, 200]}
+        h = load_model(model_path)
+        with Image.open(inference_image_path) as im:
+            output = predict_one(h, im.convert("RGB"), None)  # real model output on the whole image
         prov_record = provenance_tracker.create_provenance_record(
-            image_path=inference_image_path, 
+            image_path=inference_image_path,
             model_path=model_path,
-            output_data=dummy_output,
-            preproc_config=preproc_config,
-            infer_config=infer_config
+            output_data=output,
+            preproc_config=preproc_config or h.preprocessing,
+            infer_config=infer_config or {"runtime": h.format, "batch_size": 1, "precision": "fp32"},
         )
     
     # 5. Risk Engine

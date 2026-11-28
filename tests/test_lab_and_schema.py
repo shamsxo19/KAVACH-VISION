@@ -53,7 +53,8 @@ def test_lab_is_deterministic(lab, tmp_path):
     out2 = tmp_path / "again"
     build_lab(str(out2), seed=7, quiet=True)
     for rel in ["contributed/annotations.json", "ground_truth.json", "contributed/images/echo_vendor_010.jpg",
-                "field/manipulated/images/img_0050.jpg"]:
+                "field/manipulated/images/img_0050.jpg", "provenance/logs/clean.jsonl",
+                "provenance/logs/forged_resigned.jsonl"]:
         assert _digest(os.path.join(out, rel)) == _digest(os.path.join(out2, rel)), rel
 
 

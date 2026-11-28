@@ -27,7 +27,27 @@ def main():
     p_audit = subparsers.add_parser('verify-audit', help="Verify cryptographically linked audit chain")
 
     # verify-provenance
-    p_prov = subparsers.add_parser('verify-provenance', help="Verify inference provenance chain")
+    p_prov = subparsers.add_parser('verify-provenance', help="Verify signed inference logs against the actual files")
+    p_prov.add_argument('--log', nargs='+', help="Log(s) written by 'kavach infer' (default: the pipeline's chain)")
+    p_prov.add_argument('--trusted-keys', nargs='+', help="Public key file(s) or directories (*.pub.pem)")
+    p_prov.add_argument('--inputs', help="Dataset / image folder the records refer to (re-hash inputs)")
+    p_prov.add_argument('--approved-model', help="Approved model: the records' model digest must be one of its files")
+    p_prov.add_argument('--reexecute', help="Model file to re-run on every input and compare outputs")
+    p_prov.add_argument('--anchor', help="Signed chain-head anchor (default: <log>.anchor.json if present)")
+    p_prov.add_argument('--out', help="Write the JSON result(s) to this file")
+
+    # infer
+    p_inf = subparsers.add_parser('infer', help="Run a model and write signed, hash-chained provenance records")
+    p_inf.add_argument('--model', required=True)
+    p_inf.add_argument('--inputs', required=True, help="COCO / YOLO dataset (per object) or image folder (per image)")
+    p_inf.add_argument('--log', required=True, help="Output JSONL log (anchor written next to it)")
+    p_inf.add_argument('--key-dir', help="Signing key directory (default: $KAVACH_KEY_DIR or ~/.kavach/provenance_keys)")
+    p_inf.add_argument('--checkpoint-every', type=int, default=50)
+    p_inf.add_argument('--limit', type=int)
+
+    # keygen
+    p_key = subparsers.add_parser('keygen', help="Create an Ed25519 provenance signing key (set KAVACH_KEY_PASSPHRASE to encrypt)")
+    p_key.add_argument('--key-dir', required=True)
 
     # scan-data
     p_data = subparsers.add_parser('scan-data', help="Scan a contributed COCO/YOLO dataset (per-sample + per-source)")
@@ -86,9 +106,48 @@ def main():
 
     elif args.command == 'verify-provenance':
         logger = AuditLogger()
-        tracker = ProvenanceTracker(logger)
-        res = tracker.verify_provenance_chain()
-        print(json.dumps(res, indent=4))
+        if not args.log:
+            tracker = ProvenanceTracker(logger)
+            print(json.dumps(tracker.verify_provenance_chain(), indent=4))
+        else:
+            from kavach.provenance import TrustedKeys, verify_logs
+            from kavach.provenance.keys import DEFAULT_KEY_DIR
+            trusted = TrustedKeys.from_paths(args.trusted_keys or [DEFAULT_KEY_DIR])
+            if not trusted.keys:
+                parser.error("no trusted public keys found (use --trusted-keys)")
+            results = verify_logs(args.log, trusted, inputs_root=args.inputs, approved_model=args.approved_model,
+                                  reexecute_model=args.reexecute, anchor=args.anchor or "auto", audit_logger=logger)
+            for r in results:
+                print(f"  {r.log:24s} {r.verdict:10s} {r.disposition.value:10s} records={r.stats.get('records', 0):4d} "
+                      f"{', '.join(sorted(r.categories)) or '-'}", file=sys.stderr)
+            text = json.dumps([r.to_dict() for r in results] if len(results) > 1 else results[0].to_dict(), indent=2)
+            if args.out:
+                with open(args.out, "w") as f:
+                    f.write(text + "\n")
+            else:
+                print(text)
+            if any(r.verdict != "valid" for r in results):
+                sys.exit(2)
+
+    elif args.command == 'infer':
+        from kavach.provenance import SigningKey, run_inference
+        from kavach.provenance.keys import DEFAULT_KEY_DIR
+        key = SigningKey.load_or_create(args.key_dir or DEFAULT_KEY_DIR)
+        res = run_inference(args.model, args.inputs, args.log, key, checkpoint_every=args.checkpoint_every,
+                            limit=args.limit)
+        print(f"  {res['records']} signed records -> {args.log} (key {res['key_id']}, stream {res['stream_id'][:12]})",
+              file=sys.stderr)
+        print(json.dumps(res, indent=2))
+
+    elif args.command == 'keygen':
+        from kavach.provenance import SigningKey
+        from kavach.provenance.keys import PRIVATE_NAME
+        if os.path.exists(os.path.join(args.key_dir, PRIVATE_NAME)):
+            parser.error(f"{args.key_dir} already holds a signing key; refusing to overwrite it")
+        k = SigningKey.generate()
+        priv, pub = k.save(args.key_dir)
+        print(json.dumps({"key_id": k.key_id, "private_key": priv, "public_key": pub,
+                          "encrypted": bool(os.environ.get("KAVACH_KEY_PASSPHRASE"))}, indent=2))
 
     elif args.command == 'scan-data':
         logger = AuditLogger()
