@@ -120,6 +120,9 @@ def main():
     p_cov = subparsers.add_parser('coverage', help="Write the generated coverage statement (Markdown)")
     p_cov.add_argument('--out')
 
+    from kavach.bench.cli import add_parser as _bench_parser
+    _bench_parser(subparsers)
+
     p_dash = subparsers.add_parser('dashboard', help="Local analyst dashboard over a directory of runs")
     p_dash.add_argument('--runs-dir', default='runs')
     p_dash.add_argument('--host', default='127.0.0.1')
@@ -135,6 +138,10 @@ def main():
     print("=" * 60, file=sys.stderr)
     print(" KAVACH-VISION - Computer Vision Integrity Assurance Framework ", file=sys.stderr)
     print("=" * 60, file=sys.stderr)
+
+    if args.command == "bench":
+        from kavach.bench.cli import dispatch as _bench
+        sys.exit(_bench(args))
 
     if args.command in ("assess", "verify-bundle", "signoff", "coverage", "dashboard") or (
             args.command == "lab" and args.lab_command == "assess"):

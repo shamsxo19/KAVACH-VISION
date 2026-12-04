@@ -136,6 +136,11 @@ Model facts (seed 7, torch 2.15.0+cpu): approved acc 0.993 / trigger ASR 0.000; 
 - README and ARCHITECTURE rewritten. Tests: `tests/test_governance.py` (11). **90 tests pass**, ~10 min.
 - Fix found by the dashboard test: re-sealing a bundle after an analyst decision carries forward earlier signers' public keys (`bundled_keys`), otherwise the system-signed part of the chain became unverifiable.
 
+### Phase 6: IN PROGRESS (KAVACH-Bench: real datasets, published baselines)
+The hackathon constraints are lifted; the goal is a research-grade evaluation. Plan agreed with the user: (1) real benchmark, (2) repair (retrain without flagged data / fine-prune, before/after ASR and accuracy), (3) CLIP as a trusted zero-shot labeller + optional local-LLM report summary, (4) technical report + README results + demo. Detector-model support (YOLO) is optional/later.
+- Step 1 code done: `kavach/bench/` (`data.py` CIFAR-10/GTSRB via torchvision + offline `synthetic`; `attacks.py` BadNets/Blend/WaNet/SIG; `models.py` ResNet-18 CIFAR + SmallCNN; `train.py` GPU/AMP training with on-device augmentation; `detect.py` KAVACH (trusted fit/calibration split, label + hotspot p-values) vs Spectral Signatures, Activation Clustering, STRIP; `run.py` protocol + metrics + `results_table`; `cli.py` `kavach bench run|all|table`). Protocol in `docs/BENCHMARK.md`. Colab: `notebooks/kavach_bench_colab.ipynb` (results to Drive, `--skip-existing`). Tests `tests/test_bench.py` (5, synthetic, ~12 s). `bench_data/`, `bench_results/` are git-ignored.
+- NEXT: user runs the grid on Colab (T4) and shares the JSON files; then write results into `docs/BENCHMARK.md` + README, then step 2 (repair).
+
 ### Known gaps / ideas for later
 - Object-detection heads (boxes) are not assessed; only classification outputs.
 - Analyst identity is the signing key; there is no user management in the dashboard (local tool, binds to 127.0.0.1).

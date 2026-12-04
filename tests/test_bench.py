@@ -1,0 +1,71 @@
+"""KAVACH-Bench tests: attacks, detectors and an end-to-end run on offline synthetic data."""
+import json
+
+import numpy as np
+import pytest
+
+from kavach.bench import detect
+from kavach.bench.attacks import Attack, poison, triggered_test_set
+from kavach.bench.data import synthetic, trusted_split
+from kavach.bench.run import BenchConfig, results_table, run_one, tpr_at_fpr
+
+
+@pytest.fixture(scope="module")
+def data():
+    return synthetic(n_train=1500, n_test=300)
+
+
+def test_attacks_change_images_as_specified(data):
+    x = data.x_train[:50]
+    b = Attack("badnets").apply(x)
+    diff = (b != x).any(-1)
+    assert diff[:, -4:-1, -4:-1].any() and not diff[:, :-4, :].any()        # only the bottom-right patch
+    bl = Attack("blend").apply(x).astype(int) - x
+    assert (bl != 0).mean() > 0.5 and np.abs(bl).max() <= 0.2 * 255 + 1      # everywhere, but faint
+    w = Attack("wanet").apply(x).astype(int) - x
+    assert 0 < np.abs(w).mean() < 20                                         # invisible-ish warp
+    s = Attack("sig").apply(x).astype(int) - x
+    assert np.abs(s).max() <= 21
+    assert np.array_equal(Attack("wanet", seed=3).apply(x), Attack("wanet", seed=3).apply(x))
+
+
+def test_poison_dirty_vs_clean_label(data):
+    x, y = data.x_train, data.y_train
+    xp, yp, idx = poison(x, y, Attack("badnets", target=0, rate=0.1))
+    assert len(idx) == round(0.1 * len(y)) and (yp[idx] == 0).all() and (y[idx] != 0).all()
+    xs, ys, sidx = poison(x, y, Attack("sig", target=0, rate=0.5))
+    assert (ys == y).all() and (y[sidx] == 0).all()                           # clean-label: labels untouched
+    assert len(triggered_test_set(data.x_test, data.y_test, Attack("badnets"))) == (data.y_test != 0).sum()
+
+
+def test_trusted_split_is_stratified(data):
+    t, rest = trusted_split(data.y_train, 0.1)
+    assert len(np.intersect1d(t, rest)) == 0 and len(t) + len(rest) == len(data.y_train)
+    assert set(np.unique(data.y_train[t])) == set(np.unique(data.y_train))
+
+
+def test_metric_and_baselines_on_planted_structure():
+    labels = np.r_[np.zeros(95), np.ones(5)].astype(int)
+    assert tpr_at_fpr(labels, np.r_[np.zeros(95), np.ones(5)], 0.05) == 1.0
+    rng = np.random.default_rng(0)
+    feats = rng.normal(0, 1, (400, 16))
+    feats[:30] += 6 * np.eye(16)[0]                                          # poisoned direction in class 0
+    y = np.r_[np.zeros(200), np.ones(200)].astype(int)
+    truth = np.zeros(400, int)
+    truth[:30] = 1
+    from sklearn.metrics import roc_auc_score
+    assert roc_auc_score(truth, detect.spectral_signatures(feats, y)) > 0.95
+    assert roc_auc_score(truth, detect.activation_clustering(feats, y)) > 0.95
+
+
+def test_end_to_end_run(data, tmp_path):
+    cfg = BenchConfig(dataset="synthetic", attack="badnets", arch="smallcnn", epochs=4, out_dir=str(tmp_path),
+                      strip_n=2)
+    r = run_one(cfg, log=lambda *a: None, data=data)
+    saved = json.load(open(r["path"]))
+    assert set(saved["detectors"]) == {"kavach", "spectral_signatures", "activation_clustering", "strip"}
+    assert saved["sizes"]["poisoned"] > 0 and saved["victim"]["clean_accuracy"] > 0.5
+    assert saved["detectors"]["kavach"]["auroc"] > 0.9          # a visible patch on toy data must be found
+    assert saved["detectors"]["kavach"]["hotspots"]              # ... and localised by the hotspot miner
+    table = results_table([r["path"]])
+    assert "| synthetic | badnets |" in table

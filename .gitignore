@@ -33,3 +33,7 @@ zenora_demo_output/
 # assessment runs (an example run is committed under docs/example_run)
 runs/
 evidence/
+
+# benchmark data and results (large; results summaries are copied into docs/)
+bench_data/
+bench_results/

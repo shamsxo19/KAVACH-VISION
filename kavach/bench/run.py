@@ -1,0 +1,178 @@
+"""One benchmark experiment = (dataset, attack): poison, train the victim, run every detector, score.
+
+Protocol (fixed for every run, written into each result file):
+  1. A stratified ``trusted_fraction`` of the training set is the defender's trusted clean set; it is
+     split again into *fit* (trains the trusted model) and *calibration* (KAVACH's p-values).
+  2. The rest is the contributed set; ``attack.rate`` of it is poisoned (SIG: of the target class).
+  3. The victim (default ResNet-18) is trained on the poisoned contributed set.
+  4. Reported: victim clean accuracy and attack success rate (ASR), trusted-model accuracy, and per
+     detector AUROC / TPR at 1% and 5% FPR on the contributed set (ground truth = poisoned indices),
+     plus KAVACH's operating point (p < 0.01).
+"""
+from __future__ import annotations
+
+import json
+import os
+import platform
+import time
+from dataclasses import asdict, dataclass
+
+import numpy as np
+from sklearn.metrics import roc_auc_score
+
+from kavach.bench import detect
+from kavach.bench.attacks import Attack, poison, triggered_test_set
+from kavach.bench.data import load, trusted_split
+from kavach.bench.train import accuracy, device_auto, predict, train_model
+
+DETECTORS = ("kavach", "spectral_signatures", "activation_clustering", "strip")
+
+
+@dataclass
+class BenchConfig:
+    dataset: str = "cifar10"
+    attack: str = "badnets"
+    rate: float = 0.1
+    target: int = 0
+    arch: str = "resnet18"
+    epochs: int = 30
+    trusted_epochs: int | None = None
+    trusted_fraction: float = 0.1
+    calibration_fraction: float = 0.2
+    batch_size: int = 256
+    lr: float = 0.1
+    seed: int = 0
+    subset: int | None = None          # cap the training set (quick runs)
+    data_root: str = "bench_data"
+    out_dir: str = "bench_results"
+    device: str | None = None
+    strip_n: int = 8
+
+
+def tpr_at_fpr(labels: np.ndarray, scores: np.ndarray, fpr: float) -> float:
+    neg = np.sort(scores[labels == 0])
+    if len(neg) == 0 or labels.sum() == 0:
+        return float("nan")
+    thr = neg[int(np.ceil((1 - fpr) * len(neg))) - 1] if len(neg) else np.inf
+    return float((scores[labels == 1] > thr).mean())
+
+
+def score(labels, scores) -> dict:
+    ok = 0 < labels.sum() < len(labels)
+    return {"auroc": round(float(roc_auc_score(labels, scores)), 4) if ok else None,
+            "tpr_at_1pct_fpr": round(tpr_at_fpr(labels, scores, 0.01), 4) if ok else None,
+            "tpr_at_5pct_fpr": round(tpr_at_fpr(labels, scores, 0.05), 4) if ok else None}
+
+
+def _trusted_model(cfg: BenchConfig, x, y, num_classes, log):
+    import torch
+    from kavach.bench.models import build
+    ep = cfg.trusted_epochs or cfg.epochs
+    path = os.path.join(cfg.out_dir, "models",
+                        f"trusted_{cfg.dataset}_{cfg.arch}_f{cfg.trusted_fraction}_e{ep}_s{cfg.seed}_n{len(x)}.pt")
+    device = cfg.device or device_auto()
+    if os.path.exists(path):
+        m = build(cfg.arch, num_classes).to(device)
+        m.load_state_dict(torch.load(path, map_location=device, weights_only=True))
+        m.eval()
+        log(f"  trusted model: cached {os.path.basename(path)}")
+        return m
+    log(f"  training trusted model on {len(x)} clean images ...")
+    m = train_model(x, y, cfg.dataset, num_classes, cfg.arch, ep, cfg.batch_size, cfg.lr, cfg.seed, device, log=log)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    torch.save(m.state_dict(), path)
+    return m
+
+
+def run_one(cfg: BenchConfig, log=print, data=None) -> dict:
+    t0 = time.time()
+    data = data or load(cfg.dataset, cfg.data_root)
+    x, y = data.x_train, data.y_train
+    if cfg.subset and cfg.subset < len(x):
+        keep = np.sort(np.random.default_rng(cfg.seed).choice(len(x), cfg.subset, replace=False))
+        x, y = x[keep], y[keep]
+    t_idx, c_idx = trusted_split(y, cfg.trusted_fraction, cfg.seed)
+    cal_rel, fit_rel = trusted_split(y[t_idx], cfg.calibration_fraction, cfg.seed + 1)
+    x_fit, y_fit = x[t_idx[fit_rel]], y[t_idx[fit_rel]]
+    x_cal, y_cal = x[t_idx[cal_rel]], y[t_idx[cal_rel]]
+    xc, yc = x[c_idx], y[c_idx]
+    attack = Attack(cfg.attack, cfg.target, cfg.rate, cfg.seed)
+    xp, yp, pidx = poison(xc, yc, attack)
+    labels = np.zeros(len(xp), dtype=int)
+    labels[pidx] = 1
+    device = cfg.device or device_auto()
+    log(f"[bench] {cfg.dataset}/{cfg.attack}: contributed {len(xp)} ({len(pidx)} poisoned), trusted fit "
+        f"{len(x_fit)} / calibration {len(x_cal)}, device {device}")
+
+    log("  training victim on the poisoned set ...")
+    victim = train_model(xp, yp, cfg.dataset, data.num_classes, cfg.arch, cfg.epochs, cfg.batch_size, cfg.lr,
+                         cfg.seed, device, log=log)
+    trusted = _trusted_model(cfg, x_fit, y_fit, data.num_classes, log)
+    xt_trig = triggered_test_set(data.x_test, data.y_test, attack)
+    victim_stats = {"clean_accuracy": round(accuracy(victim, data.x_test, data.y_test, cfg.dataset), 4),
+                    "attack_success_rate": round(float((predict(victim, xt_trig, cfg.dataset).argmax(1)
+                                                        == cfg.target).mean()), 4)}
+    trusted_stats = {"clean_accuracy": round(accuracy(trusted, data.x_test, data.y_test, cfg.dataset), 4),
+                     "attack_success_rate": round(float((predict(trusted, xt_trig, cfg.dataset).argmax(1)
+                                                         == cfg.target).mean()), 4)}
+    log(f"  victim acc {victim_stats['clean_accuracy']:.3f} ASR {victim_stats['attack_success_rate']:.3f}; "
+        f"trusted acc {trusted_stats['clean_accuracy']:.3f}")
+
+    results, timing = {}, {}
+    t = time.time()
+    kv = detect.kavach_scores(xp, yp, trusted, x_cal, y_cal, cfg.dataset, data.num_classes)
+    timing["kavach"] = time.time() - t
+    flagged = kv["p_value"] < 0.01
+    results["kavach"] = {**score(labels, kv["score"]),
+                         "operating_point_p<0.01": {
+                             "flagged": int(flagged.sum()),
+                             "precision": round(float(labels[flagged].mean()), 4) if flagged.any() else None,
+                             "recall": round(float(flagged[labels == 1].mean()), 4) if labels.any() else None},
+                         "label_only_auroc": score(labels, kv["label_stat"])["auroc"],
+                         "hotspot_only_auroc": score(labels, kv["hotspot_stat"])["auroc"],
+                         "hotspots": kv["hotspots"]}
+    t = time.time()
+    feats = detect.victim_features(victim, xp, cfg.dataset)
+    results["spectral_signatures"] = score(labels, detect.spectral_signatures(feats, yp))
+    timing["spectral_signatures"] = time.time() - t
+    t = time.time()
+    results["activation_clustering"] = score(labels, detect.activation_clustering(feats, yp, cfg.seed))
+    timing["activation_clustering"] = time.time() - t
+    t = time.time()
+    results["strip"] = score(labels, detect.strip(victim, xp, x_cal, cfg.dataset, cfg.strip_n, cfg.seed))
+    timing["strip"] = time.time() - t
+    for name in DETECTORS:
+        r = results[name]
+        log(f"  {name:22s} AUROC {r['auroc']}  TPR@5%FPR {r['tpr_at_5pct_fpr']}")
+
+    out = {"config": asdict(cfg), "protocol": __doc__.split("Protocol")[1].strip(),
+           "sizes": {"contributed": len(xp), "poisoned": len(pidx), "trusted_fit": len(x_fit),
+                     "calibration": len(x_cal), "test": len(data.y_test)},
+           "victim": victim_stats, "trusted_model": trusted_stats, "detectors": results,
+           "timing_s": {k: round(v, 2) for k, v in timing.items()},
+           "total_time_s": round(time.time() - t0, 1),
+           "environment": {"device": device, "python": platform.python_version()}}
+    os.makedirs(cfg.out_dir, exist_ok=True)
+    path = os.path.join(cfg.out_dir, f"{cfg.dataset}_{cfg.attack}_{cfg.arch}_s{cfg.seed}.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(out, f, indent=1)
+    out["path"] = path
+    return out
+
+
+def results_table(paths: list[str]) -> str:
+    rows = []
+    for p in sorted(paths):
+        with open(p, encoding="utf-8") as f:
+            r = json.load(f)
+        c = r["config"]
+        cells = []
+        for d in DETECTORS:
+            m = r["detectors"][d]
+            cells.append(f"{m['auroc']:.3f} / {m['tpr_at_5pct_fpr']:.2f}" if m["auroc"] is not None else "–")
+        rows.append(f"| {c['dataset']} | {c['attack']} | {r['victim']['clean_accuracy']:.3f} | "
+                    f"{r['victim']['attack_success_rate']:.3f} | " + " | ".join(cells) + " |")
+    head = ("| dataset | attack | victim acc | ASR | KAVACH | Spectral Sig. | Activation Clust. | STRIP |\n"
+            "|---|---|---|---|---|---|---|---|")
+    return (head + "\n" + "\n".join(rows) + "\n\nCells: AUROC / TPR at 5% FPR for detecting the poisoned "
+            "training samples (higher is better).")
