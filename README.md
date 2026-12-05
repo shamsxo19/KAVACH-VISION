@@ -86,18 +86,20 @@ The inputs are:
 
 Poisoned-training-sample detection on CIFAR-10 and GTSRB (ResNet-18, 10% poison rate, target
 class 0), compared with Spectral Signatures, Activation Clustering and STRIP. The table shows
-AUROC; full protocol, TPR at 5% FPR and caveats are in [docs/BENCHMARK.md](docs/BENCHMARK.md).
+AUROC; full protocol, per-detector results, TPR at 5% FPR and caveats are in
+[docs/BENCHMARK.md](docs/BENCHMARK.md).
 
 | Attack | CIFAR-10: KAVACH | best baseline | GTSRB: KAVACH | best baseline |
 |---|---|---|---|---|
-| BadNets (patch) | **1.000** | 0.762 | **1.000** | 0.878 |
-| Blend | **0.961** | 0.864 | **0.996** | 0.742 |
-| WaNet (warp) | **0.930** | 0.766 | **0.996** | 0.917 |
-| SIG (clean-label) | 0.797 | **0.860** | **0.917** | 0.649 |
+| BadNets (patch) | **1.000** | 0.714 | **1.000** | 0.548 |
+| Blend | **0.962** | 0.880 | **0.995** | 0.574 |
+| WaNet (warp) | 0.927 | **0.999** | **0.997** | 0.534 |
+| SIG (clean-label) | 0.782 | **1.000** | **0.881** | 0.785 |
 
-KAVACH assumes a small trusted clean set (10%), which the baselines do not use. Clean-label SIG
-is its known weak spot. The Activation Clustering numbers come from a first implementation with a
-size gate that skipped CIFAR-10's target class; it has been fixed and is due for a re-run.
+Mean AUROC over the 8 settings: KAVACH 0.943, vs 0.675 / 0.572 / 0.409 for the baselines. Every
+baseline falls below chance in at least one setting; KAVACH's worst is 0.782. KAVACH assumes a
+small trusted clean set (10%), which the baselines do not use, and clean-label SIG is its known
+weak spot.
 
 ## Lab results (seed 7)
 
