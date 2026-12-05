@@ -56,6 +56,12 @@ def test_metric_and_baselines_on_planted_structure():
     from sklearn.metrics import roc_auc_score
     assert roc_auc_score(truth, detect.spectral_signatures(feats, y)) > 0.95
     assert roc_auc_score(truth, detect.activation_clustering(feats, y)) > 0.95
+    # poison is ~half of the target class (the CIFAR-10 protocol): AC must still score that class
+    half = rng.normal(0, 1, (400, 16))
+    half[:90] += 6 * np.eye(16)[0]
+    yh = np.r_[np.zeros(200), np.ones(200)].astype(int)
+    ac = detect.activation_clustering(half, yh)
+    assert np.ptp(ac[:200]) > 0.1 and ac[:200].max() > ac[200:].max()
 
 
 def test_end_to_end_run(data, tmp_path):

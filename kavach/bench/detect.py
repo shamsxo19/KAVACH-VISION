@@ -12,8 +12,8 @@ the trusted model) and a *calibration* part (never seen by that model):
 Baselines (they use the *victim* model, trained on the poisoned data):
   * Spectral Signatures (Tran et al., NeurIPS 2018): per class, squared projection of centred
     penultimate features on the top singular vector;
-  * Activation Clustering (Chen et al., 2018): per class, PCA(10) + 2-means; samples in the smaller
-    cluster score by how much closer they are to it (only when that cluster holds < 35%);
+  * Activation Clustering (Chen et al., 2018): per class, PCA(10) + 2-means; samples score by how much
+    closer they are to the smaller cluster, weighted by the class's silhouette score;
   * STRIP (Gao et al., ACSAC 2019): low prediction entropy under superimposition with clean images.
 """
 from __future__ import annotations
@@ -78,7 +78,12 @@ def spectral_signatures(feats: np.ndarray, y: np.ndarray) -> np.ndarray:
     return s
 
 
-def activation_clustering(feats: np.ndarray, y: np.ndarray, seed: int = 0, max_small: float = 0.35) -> np.ndarray:
+def activation_clustering(feats: np.ndarray, y: np.ndarray, seed: int = 0, sil_sample: int = 2000) -> np.ndarray:
+    """No hard size gate: a gate (e.g. "smaller cluster < 35%") silently scores the whole target class 0
+    when poison makes up ~half of it. Instead each class's split is weighted by its silhouette score,
+    so classes that really separate into two clusters rank above classes that don't."""
+    from sklearn.metrics import silhouette_score
+    rng = np.random.default_rng(seed)
     s = np.zeros(len(y))
     for c in np.unique(y):
         idx = np.where(y == c)[0]
@@ -86,13 +91,14 @@ def activation_clustering(feats: np.ndarray, y: np.ndarray, seed: int = 0, max_s
             continue
         z = PCA(n_components=min(10, feats.shape[1], len(idx) - 1), random_state=seed).fit_transform(feats[idx])
         km = KMeans(2, n_init=10, random_state=seed).fit(z)
-        sizes = np.bincount(km.labels_, minlength=2)
-        small = int(np.argmin(sizes))
-        if sizes[small] / len(idx) >= max_small:
+        if len(np.unique(km.labels_)) < 2:
             continue
+        sub = rng.choice(len(idx), min(sil_sample, len(idx)), replace=False)
+        sil = silhouette_score(z[sub], km.labels_[sub]) if len(np.unique(km.labels_[sub])) == 2 else 0.0
+        small = int(np.argmin(np.bincount(km.labels_, minlength=2)))
         d = np.linalg.norm(z[:, None, :] - km.cluster_centers_[None], axis=2)
         margin = d[:, 1 - small] - d[:, small]                # > 0: closer to the small cluster
-        s[idx] = 1 / (1 + np.exp(-margin / (np.std(margin) + 1e-9)))
+        s[idx] = max(sil, 0.0) / (1 + np.exp(-margin / (np.std(margin) + 1e-9)))
     return s
 
 

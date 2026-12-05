@@ -82,6 +82,23 @@ The inputs are:
 - **Models:** classifiers on annotated-object crops, with the preprocessing declared in a
   `<model>.model.json` card or passed on the command line.
 
+## KAVACH-Bench: real datasets vs published defenses
+
+Poisoned-training-sample detection on CIFAR-10 and GTSRB (ResNet-18, 10% poison rate, target
+class 0), compared with Spectral Signatures, Activation Clustering and STRIP. The table shows
+AUROC; full protocol, TPR at 5% FPR and caveats are in [docs/BENCHMARK.md](docs/BENCHMARK.md).
+
+| Attack | CIFAR-10: KAVACH | best baseline | GTSRB: KAVACH | best baseline |
+|---|---|---|---|---|
+| BadNets (patch) | **1.000** | 0.762 | **1.000** | 0.878 |
+| Blend | **0.961** | 0.864 | **0.996** | 0.742 |
+| WaNet (warp) | **0.930** | 0.766 | **0.996** | 0.917 |
+| SIG (clean-label) | 0.797 | **0.860** | **0.917** | 0.649 |
+
+KAVACH assumes a small trusted clean set (10%), which the baselines do not use. Clean-label SIG
+is its known weak spot. The Activation Clustering numbers come from a first implementation with a
+size gate that skipped CIFAR-10's target class; it has been fixed and is due for a re-run.
+
 ## Lab results (seed 7)
 
 | Module | Result |
