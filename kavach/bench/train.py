@@ -44,11 +44,12 @@ def _augment(xb: torch.Tensor, flip: bool, pad: int = 4) -> torch.Tensor:
 
 def train_model(x: np.ndarray, y: np.ndarray, dataset: str, num_classes: int, arch: str = "resnet18",
                 epochs: int = 30, batch_size: int = 256, lr: float = 0.1, seed: int = 0, device: str | None = None,
-                augment: bool = True, log=None) -> nn.Module:
+                augment: bool = True, log=None, model: nn.Module | None = None) -> nn.Module:
+    """Train ``arch`` from scratch, or keep training ``model`` (fine-tuning) when one is given."""
     device = device or device_auto()
     torch.manual_seed(seed)
     np.random.seed(seed)
-    model = build(arch, num_classes).to(device)
+    model = model.to(device) if model is not None else build(arch, num_classes).to(device)
     opt = torch.optim.SGD(model.parameters(), lr=lr, momentum=0.9, weight_decay=5e-4, nesterov=True)
     steps = epochs * int(np.ceil(len(x) / batch_size))
     sched = torch.optim.lr_scheduler.OneCycleLR(opt, max_lr=lr, total_steps=max(steps, 1), pct_start=0.15)
@@ -74,7 +75,7 @@ def train_model(x: np.ndarray, y: np.ndarray, dataset: str, num_classes: int, ar
             scaler.step(opt)
             scaler.update()
             sched.step()
-            tot += float(loss) * len(idx)
+            tot += loss.item() * len(idx)
         if log:
             log(f"    epoch {ep + 1}/{epochs} loss {tot / len(x):.3f} ({time.time() - t0:.0f}s)")
     model.eval()

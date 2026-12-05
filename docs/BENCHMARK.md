@@ -108,3 +108,28 @@ Summary over all 8 settings:
   The Blend trigger is diluted by the superimposition STRIP uses, so Blend scores below 0.5.
 - **One seed**, so no error bars yet. A first Colab run (with the old AC) gave KAVACH numbers
   within ±0.04 AUROC of these.
+
+## Repair: removing the backdoor
+
+Detection is only useful if it leads to a clean model. `kavach bench repair` reuses the same
+split, poison and cached victim and trusted models, and compares:
+
+| Method | What it does |
+|---|---|
+| **KAVACH filter + retrain** (ours) | Drop every contributed sample with KAVACH p < 0.05 and retrain from scratch. The threshold is looser than the detection operating point (0.01): removing a few clean images costs little accuracy, but any poison left behind keeps the backdoor alive. The Bonferroni combination bounds clean removal at about 5% |
+| Fine-pruning (Liu et al., RAID 2018) | No detector needed. Prune the last-layer channels that stay dormant on the trusted clean images until calibration accuracy drops by more than 5 points, then fine-tune 10 epochs on the trusted fit set |
+| Oracle retrain (upper bound) | Retrain without exactly the poisoned samples |
+
+Reported: clean accuracy and ASR for each model, how much poison the filter removed and the fraction
+of clean data lost.
+
+```bash
+kavach bench repair --datasets cifar10 gtsrb --epochs 30 --oracle --out bench_results --skip-existing
+kavach bench repair-table --results bench_results
+```
+
+On Kaggle: [`notebooks/kavach_repair_kaggle.ipynb`](../notebooks/kavach_repair_kaggle.ipynb).
+
+### Repair results
+
+_Pending: the grid runs on a Kaggle T4 (about 3 hours)._

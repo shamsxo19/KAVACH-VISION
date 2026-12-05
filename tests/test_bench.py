@@ -75,3 +75,36 @@ def test_end_to_end_run(data, tmp_path):
     assert saved["detectors"]["kavach"]["hotspots"]              # ... and localised by the hotspot miner
     table = results_table([r["path"]])
     assert "| synthetic | badnets |" in table
+
+
+def test_channel_mask_prunes_last_layer():
+    import torch
+    from kavach.bench.models import build
+    from kavach.bench.repair import ChannelMask, channel_activations
+    m = build("smallcnn", 3).eval()
+    x = np.random.default_rng(0).integers(0, 255, (8, 32, 32, 3), dtype=np.uint8)
+    act = channel_activations(m, x, "synthetic")
+    assert act.shape == (128,) and (act >= 0).all()
+    cm = ChannelMask(m)
+    cm.mask = torch.zeros(128)
+    cm.mask[:5] = 1
+    from kavach.bench.train import to_tensor
+    f = m.features(to_tensor(x, "synthetic", "cpu"))
+    assert (f[:, 5:] == 0).all()
+    cm.remove()
+    assert (m.features(to_tensor(x, "synthetic", "cpu"))[:, 5:] != 0).any()
+
+
+def test_repair_end_to_end(data, tmp_path):
+    from kavach.bench.repair import repair_table, run_repair
+    cfg = BenchConfig(dataset="synthetic", attack="badnets", arch="smallcnn", epochs=8, out_dir=str(tmp_path))
+    # only 30 calibration images on the toy set: the p-value floor is 2/31, so use a looser threshold
+    r = run_repair(cfg, log=lambda *a: None, data=data, remove_p=0.1, oracle=True, ft_epochs=2)
+    saved = json.load(open(r["path"]))["results"]
+    assert set(saved) == {"victim", "kavach_filter_retrain", "fine_pruning", "oracle_retrain"}
+    k = saved["kavach_filter_retrain"]
+    assert k["poison_removed"] / k["poison_total"] > 0.9 and k["clean_removed_frac"] < 0.15
+    v = saved["victim"]["attack_success_rate"]
+    assert v > 0.5 and k["attack_success_rate"] < v - 0.3          # the filter removes the backdoor
+    assert k["clean_accuracy"] > saved["victim"]["clean_accuracy"] - 0.1
+    assert "| synthetic | badnets |" in repair_table([r["path"]])

@@ -1,4 +1,4 @@
-"""``kavach bench run | all | table``."""
+"""``kavach bench run | all | table | repair | repair-table``."""
 from __future__ import annotations
 
 import glob
@@ -13,8 +13,10 @@ def add_parser(subparsers) -> None:
     p = subparsers.add_parser("bench", help="Backdoor-detection benchmark on CIFAR-10 / GTSRB vs published defenses")
     sub = p.add_subparsers(dest="bench_command", required=True)
     common = []
-    for name in ("run", "all"):
-        q = sub.add_parser(name, help="one experiment" if name == "run" else "the full grid (datasets x attacks)")
+    helps = {"run": "one experiment", "all": "the full grid (datasets x attacks)",
+             "repair": "repair the poisoned models: KAVACH filter + retrain vs fine-pruning (grid)"}
+    for name in ("run", "all", "repair"):
+        q = sub.add_parser(name, help=helps[name])
         common.append(q)
         if name == "run":
             q.add_argument("--dataset", default="cifar10", choices=["cifar10", "gtsrb", "synthetic"])
@@ -23,6 +25,10 @@ def add_parser(subparsers) -> None:
             q.add_argument("--datasets", nargs="+", default=["cifar10", "gtsrb"])
             q.add_argument("--attacks", nargs="+", default=list(ATTACKS), choices=ATTACKS)
             q.add_argument("--skip-existing", action="store_true", help="skip runs whose result file exists")
+        if name == "repair":
+            q.add_argument("--remove-p", type=float, default=0.05, help="remove samples with KAVACH p below this")
+            q.add_argument("--ft-epochs", type=int, default=10, help="fine-pruning fine-tune epochs")
+            q.add_argument("--oracle", action="store_true", help="also retrain without exactly the poison (upper bound)")
     for q in common:
         q.add_argument("--rate", type=float, help="poison rate (default 0.1; SIG 0.5 of the target class)")
         q.add_argument("--arch", default="resnet18", choices=["resnet18", "smallcnn"])
@@ -33,9 +39,11 @@ def add_parser(subparsers) -> None:
         q.add_argument("--data-root", default="bench_data")
         q.add_argument("--out", default="bench_results")
         q.add_argument("--device")
-    t = sub.add_parser("table", help="Markdown table from result files")
-    t.add_argument("--results", default="bench_results")
-    t.add_argument("--out")
+    for name in ("table", "repair-table"):
+        t = sub.add_parser(name, help="Markdown table from " + ("detection" if name == "table" else "repair")
+                           + " result files")
+        t.add_argument("--results", default="bench_results")
+        t.add_argument("--out")
 
 
 def _cfg(args, dataset, attack) -> BenchConfig:
@@ -62,11 +70,32 @@ def dispatch(args) -> int:
                     log(f"[bench] skip {path} (exists)")
                     continue
                 run_one(cfg, log, data=data)
-        text = results_table(glob.glob(os.path.join(args.out, "*.json")))
+        text = results_table([p for p in glob.glob(os.path.join(args.out, "*.json"))
+                              if not os.path.basename(p).startswith("repair_")])
         print(text)
         return 0
-    if args.bench_command == "table":
-        text = results_table(glob.glob(os.path.join(args.results, "*.json")))
+    if args.bench_command == "repair":
+        from kavach.bench.data import load
+        from kavach.bench.repair import repair_table, run_repair
+        for ds in args.datasets:
+            data = load(ds, args.data_root)
+            for a in args.attacks:
+                cfg = _cfg(args, ds, a)
+                path = os.path.join(cfg.out_dir, f"repair_{ds}_{a}_{cfg.arch}_s{cfg.seed}.json")
+                if args.skip_existing and os.path.exists(path):
+                    log(f"[repair] skip {path} (exists)")
+                    continue
+                run_repair(cfg, log, data=data, remove_p=args.remove_p, oracle=args.oracle, ft_epochs=args.ft_epochs)
+        print(repair_table(glob.glob(os.path.join(args.out, "repair_*.json"))))
+        return 0
+    if args.bench_command in ("table", "repair-table"):
+        if args.bench_command == "table":
+            paths = [p for p in glob.glob(os.path.join(args.results, "*.json"))
+                     if not os.path.basename(p).startswith("repair_")]
+            text = results_table(paths)
+        else:
+            from kavach.bench.repair import repair_table
+            text = repair_table(glob.glob(os.path.join(args.results, "repair_*.json")))
         if args.out:
             with open(args.out, "w", encoding="utf-8") as f:
                 f.write(text + "\n")

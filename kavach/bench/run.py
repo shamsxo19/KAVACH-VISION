@@ -64,28 +64,54 @@ def score(labels, scores) -> dict:
             "tpr_at_5pct_fpr": round(tpr_at_fpr(labels, scores, 0.05), 4) if ok else None}
 
 
-def _trusted_model(cfg: BenchConfig, x, y, num_classes, log):
+def cached_model(cfg: BenchConfig, name: str, x, y, num_classes, log, epochs: int | None = None):
+    """Train a model on (x, y), or load it from ``<out_dir>/models/<name>.pt`` if it was trained before."""
     import torch
     from kavach.bench.models import build
-    ep = cfg.trusted_epochs or cfg.epochs
-    path = os.path.join(cfg.out_dir, "models",
-                        f"trusted_{cfg.dataset}_{cfg.arch}_f{cfg.trusted_fraction}_e{ep}_s{cfg.seed}_n{len(x)}.pt")
+    path = os.path.join(cfg.out_dir, "models", f"{name}.pt")
     device = cfg.device or device_auto()
     if os.path.exists(path):
         m = build(cfg.arch, num_classes).to(device)
         m.load_state_dict(torch.load(path, map_location=device, weights_only=True))
         m.eval()
-        log(f"  trusted model: cached {os.path.basename(path)}")
+        log(f"  model: cached {os.path.basename(path)}")
         return m
-    log(f"  training trusted model on {len(x)} clean images ...")
-    m = train_model(x, y, cfg.dataset, num_classes, cfg.arch, ep, cfg.batch_size, cfg.lr, cfg.seed, device, log=log)
+    m = train_model(x, y, cfg.dataset, num_classes, cfg.arch, epochs or cfg.epochs, cfg.batch_size, cfg.lr,
+                    cfg.seed, device, log=log)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     torch.save(m.state_dict(), path)
     return m
 
 
-def run_one(cfg: BenchConfig, log=print, data=None) -> dict:
-    t0 = time.time()
+def _trusted_model(cfg: BenchConfig, x, y, num_classes, log):
+    ep = cfg.trusted_epochs or cfg.epochs
+    log(f"  trusted model ({len(x)} clean images) ...")
+    return cached_model(cfg, f"trusted_{cfg.dataset}_{cfg.arch}_f{cfg.trusted_fraction}_e{ep}_s{cfg.seed}_n{len(x)}",
+                        x, y, num_classes, log, ep)
+
+
+def _victim_model(cfg: BenchConfig, xp, yp, num_classes, log):
+    log("  victim model (trained on the poisoned set) ...")
+    return cached_model(cfg, f"victim_{cfg.dataset}_{cfg.attack}_r{cfg.rate}_{cfg.arch}_e{cfg.epochs}_s{cfg.seed}"
+                        f"_n{len(xp)}", xp, yp, num_classes, log)
+
+
+@dataclass
+class Prepared:
+    data: object
+    x_fit: np.ndarray
+    y_fit: np.ndarray
+    x_cal: np.ndarray
+    y_cal: np.ndarray
+    xp: np.ndarray
+    yp: np.ndarray
+    pidx: np.ndarray
+    labels: np.ndarray
+    attack: Attack
+
+
+def prepare(cfg: BenchConfig, data=None) -> Prepared:
+    """Steps 1-2 of the protocol: trusted fit / calibration split, and the poisoned contributed set."""
     data = data or load(cfg.dataset, cfg.data_root)
     x, y = data.x_train, data.y_train
     if cfg.subset and cfg.subset < len(x):
@@ -93,28 +119,34 @@ def run_one(cfg: BenchConfig, log=print, data=None) -> dict:
         x, y = x[keep], y[keep]
     t_idx, c_idx = trusted_split(y, cfg.trusted_fraction, cfg.seed)
     cal_rel, fit_rel = trusted_split(y[t_idx], cfg.calibration_fraction, cfg.seed + 1)
-    x_fit, y_fit = x[t_idx[fit_rel]], y[t_idx[fit_rel]]
-    x_cal, y_cal = x[t_idx[cal_rel]], y[t_idx[cal_rel]]
-    xc, yc = x[c_idx], y[c_idx]
     attack = Attack(cfg.attack, cfg.target, cfg.rate, cfg.seed)
-    xp, yp, pidx = poison(xc, yc, attack)
+    xp, yp, pidx = poison(x[c_idx], y[c_idx], attack)
     labels = np.zeros(len(xp), dtype=int)
     labels[pidx] = 1
+    return Prepared(data, x[t_idx[fit_rel]], y[t_idx[fit_rel]], x[t_idx[cal_rel]], y[t_idx[cal_rel]],
+                    xp, yp, pidx, labels, attack)
+
+
+def clean_and_asr(model, cfg: BenchConfig, P: Prepared) -> dict:
+    xt_trig = triggered_test_set(P.data.x_test, P.data.y_test, P.attack)
+    return {"clean_accuracy": round(accuracy(model, P.data.x_test, P.data.y_test, cfg.dataset), 4),
+            "attack_success_rate": round(float((predict(model, xt_trig, cfg.dataset).argmax(1)
+                                                == cfg.target).mean()), 4)}
+
+
+def run_one(cfg: BenchConfig, log=print, data=None) -> dict:
+    t0 = time.time()
+    P = prepare(cfg, data)
+    data, xp, yp, pidx, labels = P.data, P.xp, P.yp, P.pidx, P.labels
+    x_cal, y_cal = P.x_cal, P.y_cal
     device = cfg.device or device_auto()
     log(f"[bench] {cfg.dataset}/{cfg.attack}: contributed {len(xp)} ({len(pidx)} poisoned), trusted fit "
-        f"{len(x_fit)} / calibration {len(x_cal)}, device {device}")
+        f"{len(P.x_fit)} / calibration {len(x_cal)}, device {device}")
 
-    log("  training victim on the poisoned set ...")
-    victim = train_model(xp, yp, cfg.dataset, data.num_classes, cfg.arch, cfg.epochs, cfg.batch_size, cfg.lr,
-                         cfg.seed, device, log=log)
-    trusted = _trusted_model(cfg, x_fit, y_fit, data.num_classes, log)
-    xt_trig = triggered_test_set(data.x_test, data.y_test, attack)
-    victim_stats = {"clean_accuracy": round(accuracy(victim, data.x_test, data.y_test, cfg.dataset), 4),
-                    "attack_success_rate": round(float((predict(victim, xt_trig, cfg.dataset).argmax(1)
-                                                        == cfg.target).mean()), 4)}
-    trusted_stats = {"clean_accuracy": round(accuracy(trusted, data.x_test, data.y_test, cfg.dataset), 4),
-                     "attack_success_rate": round(float((predict(trusted, xt_trig, cfg.dataset).argmax(1)
-                                                         == cfg.target).mean()), 4)}
+    victim = _victim_model(cfg, xp, yp, data.num_classes, log)
+    trusted = _trusted_model(cfg, P.x_fit, P.y_fit, data.num_classes, log)
+    victim_stats = clean_and_asr(victim, cfg, P)
+    trusted_stats = clean_and_asr(trusted, cfg, P)
     log(f"  victim acc {victim_stats['clean_accuracy']:.3f} ASR {victim_stats['attack_success_rate']:.3f}; "
         f"trusted acc {trusted_stats['clean_accuracy']:.3f}")
 
@@ -146,7 +178,7 @@ def run_one(cfg: BenchConfig, log=print, data=None) -> dict:
         log(f"  {name:22s} AUROC {r['auroc']}  TPR@5%FPR {r['tpr_at_5pct_fpr']}")
 
     out = {"config": asdict(cfg), "protocol": __doc__.split("Protocol")[1].strip(),
-           "sizes": {"contributed": len(xp), "poisoned": len(pidx), "trusted_fit": len(x_fit),
+           "sizes": {"contributed": len(xp), "poisoned": len(pidx), "trusted_fit": len(P.x_fit),
                      "calibration": len(x_cal), "test": len(data.y_test)},
            "victim": victim_stats, "trusted_model": trusted_stats, "detectors": results,
            "timing_s": {k: round(v, 2) for k, v in timing.items()},
