@@ -12,6 +12,13 @@ same cached victim and trusted models), then three ways to end up with a usable 
     detector: using the defender's trusted clean images, prune the last-layer channels that stay
     dormant on clean data (backdoor neurons tend to hide there) until calibration accuracy drops by
     more than ``prune_max_drop``, then fine-tune the pruned model on the trusted fit set.
+  * **KAVACH targeted filter + retrain** (ours, second pass): backdoor poison shares one given
+    label, so the flagged samples are strongly over-represented in the attacker's target class.
+    That class is inferred from the flags alone (its flag rate is the highest and at least
+    ``enrich_min`` times the median class's), and inside it a much looser threshold
+    (``remove_p_target``) is applied. This trades clean images of one class for the poison that
+    slipped through the first pass. If no class stands out, nothing extra is removed.
+  * **+ fine-pruning**: each KAVACH-retrained model is also fine-pruned, so the two ideas combine.
   * **Oracle retrain** (optional upper bound): retrain without exactly the poisoned samples.
 
 Reported for each: clean test accuracy and attack success rate (ASR), plus how much poison the
@@ -106,8 +113,29 @@ def fine_prune(model: nn.Module, cfg: BenchConfig, x_fit, y_fit, x_cal, y_cal, n
                    "calibration_acc_before": round(base, 4), "calibration_acc_after_prune": round(best_acc, 4)}
 
 
+def infer_target(flagged: np.ndarray, y: np.ndarray, num_classes: int, enrich_min: float = 3.0,
+                 min_flags: int = 10) -> tuple[int | None, dict]:
+    """The attacker's target class, from where the flags concentrate (no ground truth used)."""
+    n = np.bincount(y, minlength=num_classes).astype(float)
+    f = np.bincount(y[flagged], minlength=num_classes).astype(float)
+    rate = np.where(n > 0, f / np.maximum(n, 1), 0.0)
+    c = int(np.argmax(rate))
+    med = float(np.median(rate[n > 0]))
+    enrich = rate[c] / max(med, 1e-6)
+    ok = f[c] >= min_flags and enrich >= enrich_min
+    return (c if ok else None), {"candidate": c, "flag_rate": round(float(rate[c]), 4),
+                                 "median_flag_rate": round(med, 4), "enrichment": round(float(enrich), 2)}
+
+
+def _filter_stats(removed: np.ndarray, labels: np.ndarray) -> dict:
+    pr = int(removed[labels == 1].sum())
+    return {"removed": int(removed.sum()), "poison_removed": pr, "poison_total": int(labels.sum()),
+            "poison_left": int(labels.sum()) - pr, "clean_removed": int(removed[labels == 0].sum()),
+            "clean_removed_frac": round(float(removed[labels == 0].mean()), 4)}
+
+
 def run_repair(cfg: BenchConfig, log=print, data=None, remove_p: float = 0.05, oracle: bool = False,
-               ft_epochs: int = 10, prune_max_drop: float = 0.05) -> dict:
+               ft_epochs: int = 10, prune_max_drop: float = 0.05, remove_p_target: float = 0.5) -> dict:
     t0 = time.time()
     P = prepare(cfg, data)
     nc = P.data.num_classes
@@ -127,17 +155,42 @@ def run_repair(cfg: BenchConfig, log=print, data=None, remove_p: float = 0.05, o
             f"(floor {p_floor:.3f}); nothing will be removed")
     removed = kv["p_value"] < remove_p
     keep = ~removed
-    poison_removed = int(removed[P.labels == 1].sum())
-    filt = {"remove_p": remove_p, "p_floor": round(p_floor, 4), "removed": int(removed.sum()),
-            "poison_removed": poison_removed, "poison_total": int(P.labels.sum()),
-            "poison_left": int(P.labels.sum()) - poison_removed,
-            "clean_removed": int(removed[P.labels == 0].sum()),
-            "clean_removed_frac": round(float(removed[P.labels == 0].mean()), 4)}
-    log(f"  KAVACH filter: removed {filt['removed']} ({poison_removed}/{filt['poison_total']} poisoned, "
+    filt = {"remove_p": remove_p, "p_floor": round(p_floor, 4), **_filter_stats(removed, P.labels)}
+    log(f"  KAVACH filter: removed {filt['removed']} ({filt['poison_removed']}/{filt['poison_total']} poisoned, "
         f"{filt['clean_removed']} clean); retraining on {int(keep.sum())} ...")
-    retrained = cached_model(cfg, f"repaired_{cfg.dataset}_{cfg.attack}_r{cfg.rate}_{cfg.arch}_e{cfg.epochs}"
-                             f"_s{cfg.seed}_p{remove_p}_n{int(keep.sum())}", P.xp[keep], P.yp[keep], nc, log)
+    tag = f"{cfg.dataset}_{cfg.attack}_r{cfg.rate}_{cfg.arch}_e{cfg.epochs}_s{cfg.seed}"
+    retrained = cached_model(cfg, f"repaired_{tag}_p{remove_p}_n{int(keep.sum())}", P.xp[keep], P.yp[keep], nc, log)
     out["kavach_filter_retrain"] = {**clean_and_asr(retrained, cfg, P), **filt, "time_s": round(time.time() - t, 1)}
+    t = time.time()
+    m, info = fine_prune(retrained, cfg, P.x_fit, P.y_fit, P.x_cal, P.y_cal, nc, log, max_drop=prune_max_drop,
+                         ft_epochs=ft_epochs)
+    out["kavach_filter_retrain_fp"] = {**clean_and_asr(m, cfg, P), **info, "time_s": round(time.time() - t, 1)}
+
+    # 1b. Targeted second pass: stricter filtering inside the inferred target class
+    t = time.time()
+    target, tinfo = infer_target(removed, P.yp, nc)
+    removed2 = removed.copy()
+    if target is not None:
+        removed2 |= (P.yp == target) & (kv["p_value"] < remove_p_target)
+    keep2 = ~removed2
+    filt2 = {"remove_p_target": remove_p_target, "inferred_target": target,
+             "inferred_target_correct": (target == cfg.target) if target is not None else None,
+             **tinfo, **_filter_stats(removed2, P.labels)}
+    log(f"  targeted pass: target class {target} (enrichment {tinfo['enrichment']}); removed {filt2['removed']} "
+        f"({filt2['poison_removed']}/{filt2['poison_total']} poisoned, {filt2['clean_removed']} clean)")
+    if target is None:                    # nothing extra removed: same model as the first pass
+        base = {k: out["kavach_filter_retrain"][k] for k in ("clean_accuracy", "attack_success_rate")}
+        out["kavach_targeted_retrain"] = {**base, **filt2, "time_s": 0.0}
+        out["kavach_targeted_retrain_fp"] = dict(out["kavach_filter_retrain_fp"])
+    else:
+        targeted = cached_model(cfg, f"targeted_{tag}_p{remove_p}_t{remove_p_target}_n{int(keep2.sum())}",
+                                P.xp[keep2], P.yp[keep2], nc, log)
+        out["kavach_targeted_retrain"] = {**clean_and_asr(targeted, cfg, P), **filt2,
+                                          "time_s": round(time.time() - t, 1)}
+        t = time.time()
+        m, info = fine_prune(targeted, cfg, P.x_fit, P.y_fit, P.x_cal, P.y_cal, nc, log, max_drop=prune_max_drop,
+                             ft_epochs=ft_epochs)
+        out["kavach_targeted_retrain_fp"] = {**clean_and_asr(m, cfg, P), **info, "time_s": round(time.time() - t, 1)}
 
     # 2. Fine-pruning the victim (no detector needed)
     t = time.time()
@@ -153,11 +206,11 @@ def run_repair(cfg: BenchConfig, log=print, data=None, remove_p: float = 0.05, o
                           f"_s{cfg.seed}_n{int(ok.sum())}", P.xp[ok], P.yp[ok], nc, log)
         out["oracle_retrain"] = {**clean_and_asr(om, cfg, P), "time_s": round(time.time() - t, 1)}
 
-    for k in ("kavach_filter_retrain", "fine_pruning", "oracle_retrain"):
+    for k in METHODS:
         if k in out:
-            log(f"  {k:18s} acc {out[k]['clean_accuracy']:.3f}  ASR {out[k]['attack_success_rate']:.3f}")
+            log(f"  {k:26s} acc {out[k]['clean_accuracy']:.3f}  ASR {out[k]['attack_success_rate']:.3f}")
     res = {"config": asdict(cfg), "protocol": __doc__.strip(),
-           "settings": {"remove_p": remove_p, "fine_tune_epochs": ft_epochs, "prune_max_drop": prune_max_drop},
+           "settings": {"remove_p": remove_p, "remove_p_target": remove_p_target, "fine_tune_epochs": ft_epochs, "prune_max_drop": prune_max_drop},
            "sizes": {"contributed": len(P.xp), "poisoned": len(P.pidx), "trusted_fit": len(P.x_fit),
                      "calibration": len(P.x_cal), "test": len(P.data.y_test)},
            "results": out, "total_time_s": round(time.time() - t0, 1), "environment": {"device": device}}
@@ -169,19 +222,30 @@ def run_repair(cfg: BenchConfig, log=print, data=None, remove_p: float = 0.05, o
     return res
 
 
+METHODS = ("victim", "kavach_filter_retrain", "kavach_filter_retrain_fp", "kavach_targeted_retrain",
+           "kavach_targeted_retrain_fp", "fine_pruning", "oracle_retrain")
+HEADS = ("poisoned victim", "KAVACH filter", "KAVACH filter + FP", "KAVACH targeted", "KAVACH targeted + FP",
+         "fine-pruning (FP)", "oracle")
+
+
 def repair_table(paths: list[str]) -> str:
-    rows = []
+    rows, frows = [], []
     for p in sorted(paths):
         with open(p, encoding="utf-8") as f:
             r = json.load(f)
         c, o = r["config"], r["results"]
-        cell = lambda m: f"{m['clean_accuracy']:.3f} / {m['attack_success_rate']:.3f}"  # noqa: E731
-        k = o["kavach_filter_retrain"]
-        orc = cell(o["oracle_retrain"]) if "oracle_retrain" in o else "–"
-        rows.append(f"| {c['dataset']} | {c['attack']} | {cell(o['victim'])} | {cell(k)} | "
-                    f"{k['poison_removed']}/{k['poison_total']} ({k['clean_removed_frac'] * 100:.1f}%) | "
-                    f"{cell(o['fine_pruning'])} | {orc} |")
-    head = ("| dataset | attack | poisoned victim | KAVACH filter + retrain | poison removed (clean lost) | "
-            "fine-pruning | oracle retrain |\n|---|---|---|---|---|---|---|")
+        cells = [f"{o[m]['clean_accuracy']:.3f} / {o[m]['attack_success_rate']:.3f}" if m in o else "–"
+                 for m in METHODS]
+        rows.append(f"| {c['dataset']} | {c['attack']} | " + " | ".join(cells) + " |")
+        fs = []
+        for m in ("kavach_filter_retrain", "kavach_targeted_retrain"):
+            k = o.get(m)
+            fs.append(f"{k['poison_removed']}/{k['poison_total']} ({k['clean_removed_frac'] * 100:.1f}%)" if k else "–")
+        tg = o.get("kavach_targeted_retrain", {})
+        fs.append(str(tg.get("inferred_target", "–")))
+        frows.append(f"| {c['dataset']} | {c['attack']} | " + " | ".join(fs) + " |")
+    head = ("| dataset | attack | " + " | ".join(HEADS) + " |\n|" + "---|" * (2 + len(HEADS)))
+    fhead = ("| dataset | attack | filter: poison removed (clean lost) | targeted: poison removed (clean lost) | "
+             "inferred target |\n|---|---|---|---|---|")
     return (head + "\n" + "\n".join(rows) + "\n\nModel cells: clean accuracy / attack success rate "
-            "(want: accuracy high, ASR low).")
+            "(want: accuracy high, ASR low).\n\n" + fhead + "\n" + "\n".join(frows))

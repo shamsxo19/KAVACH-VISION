@@ -101,10 +101,26 @@ def test_repair_end_to_end(data, tmp_path):
     # only 30 calibration images on the toy set: the p-value floor is 2/31, so use a looser threshold
     r = run_repair(cfg, log=lambda *a: None, data=data, remove_p=0.1, oracle=True, ft_epochs=2)
     saved = json.load(open(r["path"]))["results"]
-    assert set(saved) == {"victim", "kavach_filter_retrain", "fine_pruning", "oracle_retrain"}
+    assert set(saved) == {"victim", "kavach_filter_retrain", "kavach_filter_retrain_fp", "kavach_targeted_retrain",
+                          "kavach_targeted_retrain_fp", "fine_pruning", "oracle_retrain"}
+    tg = saved["kavach_targeted_retrain"]
+    # 4 toy classes and a loose threshold make the flag enrichment marginal, so the pass may abstain;
+    # target inference itself is covered by test_infer_target_from_flag_concentration
+    assert tg["inferred_target"] in (0, None) and tg["poison_removed"] >= saved["kavach_filter_retrain"]["poison_removed"]
+    assert tg["attack_success_rate"] < 0.2
     k = saved["kavach_filter_retrain"]
     assert k["poison_removed"] / k["poison_total"] > 0.9 and k["clean_removed_frac"] < 0.15
     v = saved["victim"]["attack_success_rate"]
     assert v > 0.5 and k["attack_success_rate"] < v - 0.3          # the filter removes the backdoor
     assert k["clean_accuracy"] > saved["victim"]["clean_accuracy"] - 0.1
     assert "| synthetic | badnets |" in repair_table([r["path"]])
+
+
+def test_infer_target_from_flag_concentration():
+    from kavach.bench.repair import infer_target
+    y = np.repeat(np.arange(5), 200)
+    flagged = np.zeros(1000, bool)
+    flagged[::50] = True                       # 2% background flags in every class
+    assert infer_target(flagged, y, 5)[0] is None
+    flagged[200:300] = True                    # class 1 is heavily flagged
+    assert infer_target(flagged, y, 5)[0] == 1

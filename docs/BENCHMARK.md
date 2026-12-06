@@ -118,6 +118,8 @@ split, poison and cached victim and trusted models, and compares:
 |---|---|
 | **KAVACH filter + retrain** (ours) | Drop every contributed sample with KAVACH p < 0.05 and retrain from scratch. The threshold is looser than the detection operating point (0.01): removing a few clean images costs little accuracy, but any poison left behind keeps the backdoor alive. The Bonferroni combination bounds clean removal at about 5% |
 | Fine-pruning (Liu et al., RAID 2018) | No detector needed. Prune the last-layer channels that stay dormant on the trusted clean images until calibration accuracy drops by more than 5 points, then fine-tune 10 epochs on the trusted fit set |
+| **KAVACH targeted filter + retrain** (ours, second pass) | Backdoor poison shares one label, so the flags concentrate in the attacker's target class. That class is inferred from the flags alone (highest flag rate, ≥ 3× the median class). Inside it only, a looser threshold (p < 0.5) is used, trading some clean images of one class for the poison the first pass missed. If no class stands out, nothing extra is removed |
+| **+ FP** | Each KAVACH-retrained model is also fine-pruned, so detection-based and model-based repair combine |
 | Oracle retrain (upper bound) | Retrain without exactly the poisoned samples |
 
 Reported: clean accuracy and ASR for each model, how much poison the filter removed and the fraction
@@ -152,6 +154,9 @@ Kaggle T4, seed 0, same victims as the detection results. Model cells are **clea
 | KAVACH filter + retrain | −0.005 | 0.324 |
 | Fine-pruning | −0.006 | 0.229 |
 | Oracle retrain | −0.000 | 0.004 |
+
+_First run, before the targeted pass and the + FP variants were added. Results with them are pending
+(Kaggle re-run)._
 
 ### What the repair numbers say
 

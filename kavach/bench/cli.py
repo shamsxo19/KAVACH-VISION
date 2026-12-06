@@ -27,6 +27,8 @@ def add_parser(subparsers) -> None:
             q.add_argument("--skip-existing", action="store_true", help="skip runs whose result file exists")
         if name == "repair":
             q.add_argument("--remove-p", type=float, default=0.05, help="remove samples with KAVACH p below this")
+            q.add_argument("--remove-p-target", type=float, default=0.5,
+                           help="looser threshold inside the inferred target class (second pass)")
             q.add_argument("--ft-epochs", type=int, default=10, help="fine-pruning fine-tune epochs")
             q.add_argument("--oracle", action="store_true", help="also retrain without exactly the poison (upper bound)")
     for q in common:
@@ -51,6 +53,18 @@ def _cfg(args, dataset, attack) -> BenchConfig:
     return BenchConfig(dataset=dataset, attack=attack, rate=rate, arch=args.arch, epochs=args.epochs,
                        trusted_fraction=args.trusted_fraction, subset=args.subset, seed=args.seed,
                        data_root=args.data_root, out_dir=args.out, device=args.device)
+
+
+def _complete_repair(path: str) -> bool:
+    """A repair result counts as done only if it has every current method (older files are re-run;
+    their cached models are reused)."""
+    import json
+    from kavach.bench.repair import METHODS
+    if not os.path.exists(path):
+        return False
+    with open(path, encoding="utf-8") as f:
+        res = json.load(f).get("results", {})
+    return all(m in res for m in METHODS if m != "oracle_retrain")
 
 
 def dispatch(args) -> int:
@@ -82,10 +96,11 @@ def dispatch(args) -> int:
             for a in args.attacks:
                 cfg = _cfg(args, ds, a)
                 path = os.path.join(cfg.out_dir, f"repair_{ds}_{a}_{cfg.arch}_s{cfg.seed}.json")
-                if args.skip_existing and os.path.exists(path):
+                if args.skip_existing and _complete_repair(path):
                     log(f"[repair] skip {path} (exists)")
                     continue
-                run_repair(cfg, log, data=data, remove_p=args.remove_p, oracle=args.oracle, ft_epochs=args.ft_epochs)
+                run_repair(cfg, log, data=data, remove_p=args.remove_p, oracle=args.oracle, ft_epochs=args.ft_epochs,
+                           remove_p_target=args.remove_p_target)
         print(repair_table(glob.glob(os.path.join(args.out, "repair_*.json"))))
         return 0
     if args.bench_command in ("table", "repair-table"):
