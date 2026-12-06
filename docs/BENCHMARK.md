@@ -132,4 +132,45 @@ On Kaggle: [`notebooks/kavach_repair_kaggle.ipynb`](../notebooks/kavach_repair_k
 
 ### Repair results
 
-_Pending: the grid runs on a Kaggle T4 (about 3 hours)._
+Kaggle T4, seed 0, same victims as the detection results. Model cells are **clean accuracy / ASR**
+(want accuracy high, ASR low).
+
+| dataset | attack | poisoned victim | KAVACH filter + retrain | poison removed (clean lost) | fine-pruning | oracle retrain |
+|---|---|---|---|---|---|---|
+| CIFAR-10 | BadNets | 0.929 / 1.000 | **0.923 / 0.012** | 4500/4500 (4.2%) | 0.928 / 0.115 | 0.926 / 0.012 |
+| CIFAR-10 | Blend | 0.927 / 1.000 | 0.923 / 0.998 | 3172/4500 (1.9%) | 0.920 / 0.999 | 0.926 / 0.001 |
+| CIFAR-10 | WaNet | 0.925 / 0.984 | 0.919 / 0.850 | 3039/4500 (5.3%) | **0.923 / 0.245** | 0.926 / 0.013 |
+| CIFAR-10 | SIG | 0.927 / 0.743 | 0.918 / 0.454 | 421/2250 (1.8%) | 0.926 / 0.451 | 0.930 / 0.003 |
+| GTSRB | BadNets | 0.983 / 1.000 | **0.977 / 0.000** | 2398/2398 (2.8%) | 0.956 / 0.000 | 0.984 / 0.000 |
+| GTSRB | Blend | 0.975 / 1.000 | 0.981 / 0.235 | 2365/2398 (3.6%) | **0.970 / 0.000** | 0.984 / 0.000 |
+| GTSRB | WaNet | 0.982 / 0.980 | **0.978 / 0.000** | 2396/2398 (3.8%) | 0.978 / 0.001 | 0.984 / 0.000 |
+| GTSRB | SIG | 0.983 / 0.143 | 0.973 / 0.039 | 19/68 (3.5%) | 0.984 / 0.021 | 0.981 / 0.001 |
+
+| Mean over 8 settings | clean accuracy change | ASR |
+|---|---|---|
+| Poisoned victim | – | 0.856 |
+| KAVACH filter + retrain | −0.005 | 0.324 |
+| Fine-pruning | −0.006 | 0.229 |
+| Oracle retrain | −0.000 | 0.004 |
+
+### What the repair numbers say
+
+- **When the filter catches essentially all the poison, repair is complete.** CIFAR-10 BadNets,
+  GTSRB BadNets and GTSRB WaNet: ASR falls from ~1.0 to 0.000–0.012, matching the oracle, for under
+  1 point of accuracy. On CIFAR-10 BadNets this beats fine-pruning (0.012 vs 0.115).
+- **Partial removal is not enough.** On CIFAR-10 Blend and WaNet, the filter removes ~70% of the
+  poison (at most 5.3% clean loss), but the ~1,300–1,500 poisoned images left are plenty to
+  re-implant the backdoor (ASR 0.998 / 0.850). Even 33 leftover images on GTSRB Blend keep a 0.235
+  ASR. Backdoors need very few samples, so a repair-by-filtering defense needs near-100% recall,
+  not just a high AUROC.
+- **Fine-pruning is better on average** (mean ASR 0.229 vs 0.324). It wins GTSRB Blend and CIFAR-10
+  WaNet, but it also fails CIFAR-10 Blend (0.999).
+- **Neither method fixes CIFAR-10 Blend or SIG.** The gap to the oracle shows what better recall
+  would buy.
+- Accuracy cost is small for every method (≤ 1 point on average; fine-pruning loses 2.7 points on
+  GTSRB BadNets).
+
+### Caveats
+- One seed. Fine-pruning uses fixed settings (stop at a 5-point calibration-accuracy drop, then 10
+  fine-tuning epochs) rather than per-setting tuning.
+- `remove_p = 0.05` was fixed before the run, not tuned on these results.

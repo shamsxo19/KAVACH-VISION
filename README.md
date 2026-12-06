@@ -101,6 +101,12 @@ baseline falls below chance in at least one setting; KAVACH's worst is 0.782. KA
 small trusted clean set (10%), which the baselines do not use, and clean-label SIG is its known
 weak spot.
 
+**Repair.** Removing what KAVACH flags and retraining makes the backdoor disappear (ASR ~1.0 → 0.00–0.01,
+<1 point accuracy cost) whenever the filter catches nearly all the poison: BadNets on both
+datasets and WaNet on GTSRB. Where ~30% of the poison slips through (CIFAR-10 Blend and WaNet), the
+backdoor survives. Fine-pruning has a lower mean ASR (0.229 vs 0.324). Details are in
+[docs/BENCHMARK.md](docs/BENCHMARK.md#repair-removing-the-backdoor).
+
 ## Lab results (seed 7)
 
 | Module | Result |
