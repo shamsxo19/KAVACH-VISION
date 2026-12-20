@@ -101,11 +101,17 @@ baseline falls below chance in at least one setting; KAVACH's worst is 0.782. KA
 small trusted clean set (10%), which the baselines do not use, and clean-label SIG is its known
 weak spot.
 
-**Repair.** Removing what KAVACH flags and retraining makes the backdoor disappear (ASR ~1.0 → 0.00–0.01,
-<1 point accuracy cost) whenever the filter catches nearly all the poison: BadNets on both
-datasets and WaNet on GTSRB. Where ~30% of the poison slips through (CIFAR-10 Blend and WaNet), the
-backdoor survives. Fine-pruning has a lower mean ASR (0.229 vs 0.324). Details are in
-[docs/BENCHMARK.md](docs/BENCHMARK.md#repair-removing-the-backdoor).
+**Repair.** KAVACH infers the attacker's target class from its own flags, filters that class more
+strictly and retrains. Mean attack success rate (ASR) over the 8 settings, one seed:
+
+| | Poisoned | Fine-pruning | KAVACH targeted filter | + fine-pruning | Oracle (perfect filter) |
+|---|---|---|---|---|---|
+| Mean ASR | 0.856 | 0.229 | 0.146 | **0.134** | 0.004 |
+| Mean accuracy change | – | −0.006 | −0.008 | −0.010 | +0.001 |
+
+It removes the backdoor (ASR ≤ 0.05) in 6 of 8 settings. CIFAR-10 Blend is **not** repaired (0.863):
+167 missed images out of 4,500 are enough to keep the backdoor alive. CIFAR-10 SIG is only partly
+repaired (0.261). Details and caveats are in [docs/BENCHMARK.md](docs/BENCHMARK.md#repair-removing-the-backdoor).
 
 ## Lab results (seed 7)
 

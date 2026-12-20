@@ -134,48 +134,74 @@ On Kaggle: [`notebooks/kavach_repair_kaggle.ipynb`](../notebooks/kavach_repair_k
 
 ### Repair results
 
-Kaggle T4, seed 0, same victims as the detection results. Model cells are **clean accuracy / ASR**
-(want accuracy high, ASR low).
+Kaggle T4, seed 0, same victims as the detection results. Cells are **clean accuracy / ASR** (want
+accuracy high, ASR low); the lowest ASR per row, oracle excluded, is in bold.
 
-| dataset | attack | poisoned victim | KAVACH filter + retrain | poison removed (clean lost) | fine-pruning | oracle retrain |
-|---|---|---|---|---|---|---|
-| CIFAR-10 | BadNets | 0.929 / 1.000 | **0.923 / 0.012** | 4500/4500 (4.2%) | 0.928 / 0.115 | 0.926 / 0.012 |
-| CIFAR-10 | Blend | 0.927 / 1.000 | 0.923 / 0.998 | 3172/4500 (1.9%) | 0.920 / 0.999 | 0.926 / 0.001 |
-| CIFAR-10 | WaNet | 0.925 / 0.984 | 0.919 / 0.850 | 3039/4500 (5.3%) | **0.923 / 0.245** | 0.926 / 0.013 |
-| CIFAR-10 | SIG | 0.927 / 0.743 | 0.918 / 0.454 | 421/2250 (1.8%) | 0.926 / 0.451 | 0.930 / 0.003 |
-| GTSRB | BadNets | 0.983 / 1.000 | **0.977 / 0.000** | 2398/2398 (2.8%) | 0.956 / 0.000 | 0.984 / 0.000 |
-| GTSRB | Blend | 0.975 / 1.000 | 0.981 / 0.235 | 2365/2398 (3.6%) | **0.970 / 0.000** | 0.984 / 0.000 |
-| GTSRB | WaNet | 0.982 / 0.980 | **0.978 / 0.000** | 2396/2398 (3.8%) | 0.978 / 0.001 | 0.984 / 0.000 |
-| GTSRB | SIG | 0.983 / 0.143 | 0.973 / 0.039 | 19/68 (3.5%) | 0.984 / 0.021 | 0.981 / 0.001 |
+| dataset | attack | poisoned victim | KAVACH filter | KAVACH filter + FP | KAVACH targeted | KAVACH targeted + FP | fine-pruning (FP) | oracle retrain |
+|---|---|---|---|---|---|---|---|---|
+| CIFAR-10 | BadNets | 0.929 / 1.000 | 0.923 / 0.012 | 0.923 / 0.012 | **0.911 / 0.005** | 0.914 / 0.012 | 0.928 / 0.115 | 0.926 / 0.012 |
+| CIFAR-10 | Blend | 0.927 / 1.000 | 0.923 / 0.998 | 0.920 / 0.945 | 0.921 / 0.863 | **0.922 / 0.780** | 0.920 / 0.999 | 0.926 / 0.001 |
+| CIFAR-10 | WaNet | 0.925 / 0.984 | 0.919 / 0.850 | 0.918 / 0.273 | 0.909 / 0.042 | **0.912 / 0.037** | 0.923 / 0.245 | 0.926 / 0.013 |
+| CIFAR-10 | SIG | 0.927 / 0.743 | 0.918 / 0.454 | 0.917 / 0.434 | 0.919 / 0.261 | **0.921 / 0.239** | 0.926 / 0.451 | 0.930 / 0.003 |
+| GTSRB | BadNets | 0.983 / 1.000 | **0.977 / 0.000** | **0.977 / 0.000** | **0.978 / 0.000** | **0.954 / 0.000** | **0.956 / 0.000** | 0.984 / 0.000 |
+| GTSRB | Blend | 0.975 / 1.000 | 0.981 / 0.235 | 0.982 / 0.096 | **0.977 / 0.000** | **0.969 / 0.000** | **0.970 / 0.000** | 0.984 / 0.000 |
+| GTSRB | WaNet | 0.982 / 0.980 | **0.978 / 0.000** | **0.979 / 0.000** | **0.980 / 0.000** | **0.980 / 0.000** | 0.978 / 0.001 | 0.984 / 0.000 |
+| GTSRB | SIG | 0.983 / 0.143 | 0.973 / 0.039 | 0.967 / 0.028 | **0.975 / 0.000** | **0.977 / 0.000** | 0.984 / 0.021 | 0.981 / 0.001 |
+
+What each filter removed:
+
+| dataset | attack | filter: poison removed (clean lost) | targeted: poison removed (clean lost) |
+|---|---|---|---|
+| CIFAR-10 | BadNets | 4500/4500 (4.2%) | 4500/4500 (7.6%) |
+| CIFAR-10 | Blend | 3172/4500 (1.9%) | 4333/4500 (4.5%) |
+| CIFAR-10 | WaNet | 3039/4500 (5.3%) | 4373/4500 (10.8%) |
+| CIFAR-10 | SIG | 421/2250 (1.8%) | 1493/2250 (3.1%) |
+| GTSRB | BadNets | 2398/2398 (2.8%) | 2398/2398 (3.4%) |
+| GTSRB | Blend | 2365/2398 (3.6%) | 2398/2398 (4.0%) |
+| GTSRB | WaNet | 2396/2398 (3.8%) | 2398/2398 (4.2%) |
+| GTSRB | SIG | 19/68 (3.5%) | 64/68 (3.7%) |
+
+The attacker's target class (0) was inferred correctly in all 8 settings, from the flags alone.
 
 | Mean over 8 settings | clean accuracy change | ASR |
 |---|---|---|
 | Poisoned victim | – | 0.856 |
 | KAVACH filter + retrain | −0.005 | 0.324 |
+| KAVACH filter + FP | −0.006 | 0.224 |
+| KAVACH targeted filter + retrain | −0.008 | 0.146 |
+| KAVACH targeted + FP | −0.010 | **0.134** |
 | Fine-pruning | −0.006 | 0.229 |
-| Oracle retrain | −0.000 | 0.004 |
+| Oracle retrain | +0.001 | 0.004 |
 
-_First run, before the targeted pass and the + FP variants were added. Results with them are pending
-(Kaggle re-run)._
+_The oracle column comes from the first repair run; the second run, which added the targeted and + FP
+variants, did not repeat it. The methods present in both runs (victim, filter, fine-pruning) gave
+identical numbers._
 
 ### What the repair numbers say
 
-- **When the filter catches essentially all the poison, repair is complete.** CIFAR-10 BadNets,
-  GTSRB BadNets and GTSRB WaNet: ASR falls from ~1.0 to 0.000–0.012, matching the oracle, for under
-  1 point of accuracy. On CIFAR-10 BadNets this beats fine-pruning (0.012 vs 0.115).
-- **Partial removal is not enough.** On CIFAR-10 Blend and WaNet, the filter removes ~70% of the
-  poison (at most 5.3% clean loss), but the ~1,300–1,500 poisoned images left are plenty to
-  re-implant the backdoor (ASR 0.998 / 0.850). Even 33 leftover images on GTSRB Blend keep a 0.235
-  ASR. Backdoors need very few samples, so a repair-by-filtering defense needs near-100% recall,
-  not just a high AUROC.
-- **Fine-pruning is better on average** (mean ASR 0.229 vs 0.324). It wins GTSRB Blend and CIFAR-10
-  WaNet, but it also fails CIFAR-10 Blend (0.999).
-- **Neither method fixes CIFAR-10 Blend or SIG.** The gap to the oracle shows what better recall
-  would buy.
-- Accuracy cost is small for every method (≤ 1 point on average; fine-pruning loses 2.7 points on
-  GTSRB BadNets).
+- **The targeted filter has the lowest mean ASR of the single methods:** 0.146, vs 0.229 for
+  fine-pruning and 0.324 for the untargeted filter. Adding fine-pruning lowers it slightly further, to
+  0.134. Its ASR is no higher than fine-pruning's in any of the 8 settings.
+- **Recall is what changed.** On CIFAR-10 WaNet the poison removed rises from 3,039 to 4,373 of 4,500,
+  and ASR falls from 0.850 to 0.042. On GTSRB Blend the last 33 poisoned images are caught, and ASR
+  falls from 0.235 to 0.000.
+- **The targeted filter brings all four GTSRB attacks to ASR 0.000.** SIG says little here: it was weak to
+  begin with (0.143).
+- **CIFAR-10 Blend is not repaired by any method.** The targeted filter removes 96% of the poison, but
+  the 167 images left still give an ASR of 0.863 (0.780 with fine-pruning). The oracle reaches 0.001.
+- **CIFAR-10 SIG is only partly repaired** (0.743 → 0.261). Its labels are correct, so about a third of
+  the poison passes the filter.
+- **The cost is accuracy.** The targeted filter loses 0.8 points on average and 1.8 at worst (CIFAR-10
+  BadNets), and discards up to 10.8% of the clean data. With fine-pruning it loses 1.0 on average and
+  2.9 at worst (GTSRB BadNets). Where the first filter already caught everything (BadNets), the second
+  pass only costs clean data.
 
 ### Caveats
 - One seed. Fine-pruning uses fixed settings (stop at a 5-point calibration-accuracy drop, then 10
   fine-tuning epochs) rather than per-setting tuning.
-- `remove_p = 0.05` was fixed before the run, not tuned on these results.
+- `remove_p = 0.05` was fixed before the first run, and `remove_p_target = 0.5` before the second;
+  neither was tuned afterwards. The targeted pass itself was designed after seeing the first run's
+  failures on these same settings, so its gain still needs confirming on other seeds, datasets or
+  target classes.
+- The targeted pass assumes a single target class (all-to-one attacks). All-to-all attacks were not
+  tested.
