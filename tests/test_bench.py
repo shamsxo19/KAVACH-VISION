@@ -116,6 +116,29 @@ def test_repair_end_to_end(data, tmp_path):
     assert "| synthetic | badnets |" in repair_table([r["path"]])
 
 
+def test_summary_over_seeds(tmp_path):
+    from kavach.bench.repair import METHODS
+    from kavach.bench.run import DETECTORS, write_json
+    from kavach.bench.summary import summary
+    asr = {("badnets", 0): 0.1, ("badnets", 1): 0.3, ("blend", 0): 0.5, ("blend", 1): 0.9, ("badnets", 2): 0.9}
+    for (a, s), v in asr.items():                              # seed 2 has no blend result
+        cfg = {"dataset": "synthetic", "attack": a, "seed": s}
+        res = {m: {"clean_accuracy": 0.9, "attack_success_rate": v} for m in METHODS
+               if not (m == "oracle_retrain" and s == 0)}
+        res["kavach_targeted_retrain"]["inferred_target_correct"] = s != 1 or None
+        write_json(str(tmp_path / f"repair_{a}_s{s}.json"), {"config": cfg, "results": res})
+        write_json(str(tmp_path / f"{a}_s{s}.json"),
+                   {"config": cfg, "detectors": {d: {"auroc": v} for d in DETECTORS}})
+    text = summary(str(tmp_path))
+    assert "| synthetic | blend | 2 | 0.700 ± 0.283 |" in text          # sample std over seeds
+    # overall: per-seed means 0.3 and 0.6; the incomplete seed 2 is left out
+    assert "| **mean** | all | 2 | 0.450 ± 0.212 |" in text
+    assert "| fine-pruning (FP) | 2 | +0.000 ± 0.000 | 0.450 ± 0.212 |" in text
+    assert "| oracle | 1 | +0.000 | 0.600 |" in text                    # seed 0 has no oracle
+    assert "correct 3, wrong 0, abstained 2 (of 5 runs)" in text
+    assert not list(tmp_path.glob("*.tmp"))
+
+
 def test_infer_target_from_flag_concentration():
     from kavach.bench.repair import infer_target
     y = np.repeat(np.arange(5), 200)

@@ -132,6 +132,10 @@ kavach bench repair-table --results bench_results
 
 On Kaggle: [`notebooks/kavach_repair_kaggle.ipynb`](../notebooks/kavach_repair_kaggle.ipynb).
 
+More seeds, with mean ± std tables: [`notebooks/kavach_seeds_kaggle.ipynb`](../notebooks/kavach_seeds_kaggle.ipynb)
+runs detection and repair (with the oracle) for seeds 1 and 2, one per GPU. `kavach bench summary
+--results bench_results` builds the tables from every result file in the folder.
+
 ### Repair results
 
 Kaggle T4, seed 0, same victims as the detection results. Cells are **clean accuracy / ASR** (want

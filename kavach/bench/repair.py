@@ -37,7 +37,7 @@ import torch.nn as nn
 
 from kavach.bench import detect
 from kavach.bench.run import (BenchConfig, _trusted_model, _victim_model, cached_model, clean_and_asr,
-                              prepare)
+                              prepare, write_json)
 from kavach.bench.train import accuracy, device_auto, to_tensor, train_model
 
 
@@ -214,10 +214,8 @@ def run_repair(cfg: BenchConfig, log=print, data=None, remove_p: float = 0.05, o
            "sizes": {"contributed": len(P.xp), "poisoned": len(P.pidx), "trusted_fit": len(P.x_fit),
                      "calibration": len(P.x_cal), "test": len(P.data.y_test)},
            "results": out, "total_time_s": round(time.time() - t0, 1), "environment": {"device": device}}
-    os.makedirs(cfg.out_dir, exist_ok=True)
     path = os.path.join(cfg.out_dir, f"repair_{cfg.dataset}_{cfg.attack}_{cfg.arch}_s{cfg.seed}.json")
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(res, f, indent=1)
+    write_json(path, res)
     res["path"] = path
     return res
 
@@ -236,16 +234,16 @@ def repair_table(paths: list[str]) -> str:
         c, o = r["config"], r["results"]
         cells = [f"{o[m]['clean_accuracy']:.3f} / {o[m]['attack_success_rate']:.3f}" if m in o else "–"
                  for m in METHODS]
-        rows.append(f"| {c['dataset']} | {c['attack']} | " + " | ".join(cells) + " |")
+        rows.append(f"| {c['dataset']} | {c['attack']} | {c['seed']} | " + " | ".join(cells) + " |")
         fs = []
         for m in ("kavach_filter_retrain", "kavach_targeted_retrain"):
             k = o.get(m)
             fs.append(f"{k['poison_removed']}/{k['poison_total']} ({k['clean_removed_frac'] * 100:.1f}%)" if k else "–")
         tg = o.get("kavach_targeted_retrain", {})
         fs.append(str(tg.get("inferred_target", "–")))
-        frows.append(f"| {c['dataset']} | {c['attack']} | " + " | ".join(fs) + " |")
-    head = ("| dataset | attack | " + " | ".join(HEADS) + " |\n|" + "---|" * (2 + len(HEADS)))
-    fhead = ("| dataset | attack | filter: poison removed (clean lost) | targeted: poison removed (clean lost) | "
-             "inferred target |\n|---|---|---|---|---|")
+        frows.append(f"| {c['dataset']} | {c['attack']} | {c['seed']} | " + " | ".join(fs) + " |")
+    head = ("| dataset | attack | seed | " + " | ".join(HEADS) + " |\n|" + "---|" * (3 + len(HEADS)))
+    fhead = ("| dataset | attack | seed | filter: poison removed (clean lost) | targeted: poison removed (clean lost) | "
+             "inferred target |\n|---|---|---|---|---|---|")
     return (head + "\n" + "\n".join(rows) + "\n\nModel cells: clean accuracy / attack success rate "
             "(want: accuracy high, ASR low).\n\n" + fhead + "\n" + "\n".join(frows))

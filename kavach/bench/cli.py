@@ -1,4 +1,4 @@
-"""``kavach bench run | all | table | repair | repair-table``."""
+"""``kavach bench run | all | table | repair | repair-table | summary``."""
 from __future__ import annotations
 
 import glob
@@ -46,6 +46,9 @@ def add_parser(subparsers) -> None:
                            + " result files")
         t.add_argument("--results", default="bench_results")
         t.add_argument("--out")
+    s = sub.add_parser("summary", help="Mean ± std over seeds, from all detection and repair result files")
+    s.add_argument("--results", default="bench_results")
+    s.add_argument("--out")
 
 
 def _cfg(args, dataset, attack) -> BenchConfig:
@@ -103,8 +106,11 @@ def dispatch(args) -> int:
                            remove_p_target=args.remove_p_target)
         print(repair_table(glob.glob(os.path.join(args.out, "repair_*.json"))))
         return 0
-    if args.bench_command in ("table", "repair-table"):
-        if args.bench_command == "table":
+    if args.bench_command in ("table", "repair-table", "summary"):
+        if args.bench_command == "summary":
+            from kavach.bench.summary import summary
+            text = summary(args.results)
+        elif args.bench_command == "table":
             paths = [p for p in glob.glob(os.path.join(args.results, "*.json"))
                      if not os.path.basename(p).startswith("repair_")]
             text = results_table(paths)

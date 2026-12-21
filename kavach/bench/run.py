@@ -134,6 +134,15 @@ def clean_and_asr(model, cfg: BenchConfig, P: Prepared) -> dict:
                                                 == cfg.target).mean()), 4)}
 
 
+def write_json(path: str, obj: dict) -> None:
+    """Write atomically, so a parallel run (one seed per GPU) never reads a half-written result."""
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, indent=1)
+    os.replace(tmp, path)
+
+
 def run_one(cfg: BenchConfig, log=print, data=None) -> dict:
     t0 = time.time()
     P = prepare(cfg, data)
@@ -184,10 +193,8 @@ def run_one(cfg: BenchConfig, log=print, data=None) -> dict:
            "timing_s": {k: round(v, 2) for k, v in timing.items()},
            "total_time_s": round(time.time() - t0, 1),
            "environment": {"device": device, "python": platform.python_version()}}
-    os.makedirs(cfg.out_dir, exist_ok=True)
     path = os.path.join(cfg.out_dir, f"{cfg.dataset}_{cfg.attack}_{cfg.arch}_s{cfg.seed}.json")
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(out, f, indent=1)
+    write_json(path, out)
     out["path"] = path
     return out
 
@@ -202,9 +209,9 @@ def results_table(paths: list[str]) -> str:
         for d in DETECTORS:
             m = r["detectors"][d]
             cells.append(f"{m['auroc']:.3f} / {m['tpr_at_5pct_fpr']:.2f}" if m["auroc"] is not None else "–")
-        rows.append(f"| {c['dataset']} | {c['attack']} | {r['victim']['clean_accuracy']:.3f} | "
+        rows.append(f"| {c['dataset']} | {c['attack']} | {c['seed']} | {r['victim']['clean_accuracy']:.3f} | "
                     f"{r['victim']['attack_success_rate']:.3f} | " + " | ".join(cells) + " |")
-    head = ("| dataset | attack | victim acc | ASR | KAVACH | Spectral Sig. | Activation Clust. | STRIP |\n"
-            "|---|---|---|---|---|---|---|---|")
+    head = ("| dataset | attack | seed | victim acc | ASR | KAVACH | Spectral Sig. | Activation Clust. | STRIP |\n"
+            "|---|---|---|---|---|---|---|---|---|")
     return (head + "\n" + "\n".join(rows) + "\n\nCells: AUROC / TPR at 5% FPR for detecting the poisoned "
             "training samples (higher is better).")
