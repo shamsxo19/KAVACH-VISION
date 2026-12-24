@@ -85,33 +85,35 @@ The inputs are:
 ## KAVACH-Bench: real datasets vs published defenses
 
 Poisoned-training-sample detection on CIFAR-10 and GTSRB (ResNet-18, 10% poison rate, target
-class 0), compared with Spectral Signatures, Activation Clustering and STRIP. The table shows
-AUROC; full protocol, per-detector results, TPR at 5% FPR and caveats are in
+class 0, 3 seeds), compared with Spectral Signatures, Activation Clustering and STRIP. The table
+shows the mean AUROC over seeds; standard deviations, TPR at 5% FPR, every seed and caveats are in
 [docs/BENCHMARK.md](docs/BENCHMARK.md).
 
 | Attack | CIFAR-10: KAVACH | best baseline | GTSRB: KAVACH | best baseline |
 |---|---|---|---|---|
-| BadNets (patch) | **1.000** | 0.714 | **1.000** | 0.548 |
-| Blend | **0.962** | 0.880 | **0.995** | 0.574 |
-| WaNet (warp) | 0.927 | **0.999** | **0.997** | 0.534 |
-| SIG (clean-label) | 0.782 | **1.000** | **0.881** | 0.785 |
+| BadNets (patch) | **1.000** | 0.766 | **1.000** | 0.536 |
+| Blend | **0.967** | 0.891 | **0.997** | 0.570 |
+| WaNet (warp) | 0.946 | **0.999** | **0.997** | 0.524 |
+| SIG (clean-label) | 0.772 | **1.000** | **0.856** | 0.718 |
 
-Mean AUROC over the 8 settings: KAVACH 0.943, vs 0.675 / 0.572 / 0.409 for the baselines. Every
-baseline falls below chance in at least one setting; KAVACH's worst is 0.782. KAVACH assumes a
-small trusted clean set (10%), which the baselines do not use, and clean-label SIG is its known
+Mean AUROC over the 8 settings: KAVACH 0.942 ± 0.005, vs 0.701 / 0.571 / 0.418 for the baselines.
+Every baseline falls below chance in at least one setting; KAVACH's worst is 0.772. KAVACH assumes
+a small trusted clean set (10%), which the baselines do not use, and clean-label SIG is its known
 weak spot.
 
 **Repair.** KAVACH infers the attacker's target class from its own flags, filters that class more
-strictly and retrains. Mean attack success rate (ASR) over the 8 settings, one seed:
+strictly and retrains. Mean attack success rate (ASR) over the 8 settings, mean ± std over 3 seeds:
 
 | | Poisoned | Fine-pruning | KAVACH targeted filter | + fine-pruning | Oracle (perfect filter) |
 |---|---|---|---|---|---|
-| Mean ASR | 0.856 | 0.229 | 0.146 | **0.134** | 0.004 |
-| Mean accuracy change | – | −0.006 | −0.008 | −0.010 | +0.001 |
+| Mean ASR | 0.841 ± 0.013 | 0.205 ± 0.039 | 0.140 ± 0.011 | **0.117 ± 0.031** | 0.004 ± 0.001 |
+| Mean accuracy change | – | −0.003 | −0.006 | −0.008 | +0.001 |
 
-It removes the backdoor (ASR ≤ 0.05) in 6 of 8 settings. CIFAR-10 Blend is **not** repaired (0.863):
-167 missed images out of 4,500 are enough to keep the backdoor alive. CIFAR-10 SIG is only partly
-repaired (0.261). Details and caveats are in [docs/BENCHMARK.md](docs/BENCHMARK.md#repair-removing-the-backdoor).
+The targeted filter has a lower mean ASR than fine-pruning in every seed, and removes the backdoor
+(ASR ≤ 0.05) in 6 of 8 settings. CIFAR-10 Blend is **not** repaired (0.805 ± 0.089): the 106–167
+poisoned images it misses, out of 4,500, keep the backdoor alive. CIFAR-10 SIG is only partly
+repaired (0.256). Details and caveats are in
+[docs/BENCHMARK.md](docs/BENCHMARK.md#repair-removing-the-backdoor).
 
 ## Lab results (seed 7)
 
