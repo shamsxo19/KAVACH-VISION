@@ -38,6 +38,7 @@ def add_parser(subparsers) -> None:
         q.add_argument("--trusted-fraction", type=float, default=0.1)
         q.add_argument("--subset", type=int, help="cap the training set size (quick runs)")
         q.add_argument("--seed", type=int, default=0)
+        q.add_argument("--target", type=int, default=0, help="the attacker's target class")
         q.add_argument("--data-root", default="bench_data")
         q.add_argument("--out", default="bench_results")
         q.add_argument("--device")
@@ -54,7 +55,7 @@ def add_parser(subparsers) -> None:
 def _cfg(args, dataset, attack) -> BenchConfig:
     rate = args.rate if args.rate is not None else (0.5 if attack == "sig" else 0.1)
     return BenchConfig(dataset=dataset, attack=attack, rate=rate, arch=args.arch, epochs=args.epochs,
-                       trusted_fraction=args.trusted_fraction, subset=args.subset, seed=args.seed,
+                       trusted_fraction=args.trusted_fraction, subset=args.subset, seed=args.seed, target=args.target,
                        data_root=args.data_root, out_dir=args.out, device=args.device)
 
 
@@ -82,7 +83,7 @@ def dispatch(args) -> int:
             data = load(ds, args.data_root)
             for a in args.attacks:
                 cfg = _cfg(args, ds, a)
-                path = os.path.join(cfg.out_dir, f"{ds}_{a}_{cfg.arch}_s{cfg.seed}.json")
+                path = os.path.join(cfg.out_dir, f"{ds}_{a}_{cfg.arch}{cfg.sid}.json")
                 if args.skip_existing and os.path.exists(path):
                     log(f"[bench] skip {path} (exists)")
                     continue
@@ -98,7 +99,7 @@ def dispatch(args) -> int:
             data = load(ds, args.data_root)
             for a in args.attacks:
                 cfg = _cfg(args, ds, a)
-                path = os.path.join(cfg.out_dir, f"repair_{ds}_{a}_{cfg.arch}_s{cfg.seed}.json")
+                path = os.path.join(cfg.out_dir, f"repair_{ds}_{a}_{cfg.arch}{cfg.sid}.json")
                 if args.skip_existing and _complete_repair(path):
                     log(f"[repair] skip {path} (exists)")
                     continue

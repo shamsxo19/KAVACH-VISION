@@ -69,7 +69,9 @@ def test_end_to_end_run(data, tmp_path):
                       strip_n=2)
     r = run_one(cfg, log=lambda *a: None, data=data)
     saved = json.load(open(r["path"]))
-    assert set(saved["detectors"]) == {"kavach", "spectral_signatures", "activation_clustering", "strip"}
+    assert set(saved["detectors"]) == {"kavach", "kavach_template", "spectral_signatures", "activation_clustering",
+                                       "strip"}
+    assert saved["detectors"]["kavach_template"]["auroc"] > 0.9
     assert saved["sizes"]["poisoned"] > 0 and saved["victim"]["clean_accuracy"] > 0.5
     assert saved["detectors"]["kavach"]["auroc"] > 0.9          # a visible patch on toy data must be found
     assert saved["detectors"]["kavach"]["hotspots"]              # ... and localised by the hotspot miner
@@ -102,7 +104,9 @@ def test_repair_end_to_end(data, tmp_path):
     r = run_repair(cfg, log=lambda *a: None, data=data, remove_p=0.1, oracle=True, ft_epochs=2)
     saved = json.load(open(r["path"]))["results"]
     assert set(saved) == {"victim", "kavach_filter_retrain", "kavach_filter_retrain_fp", "kavach_targeted_retrain",
-                          "kavach_targeted_retrain_fp", "fine_pruning", "oracle_retrain"}
+                          "kavach_targeted_retrain_fp", "kavach_template_retrain", "kavach_template_retrain_fp",
+                          "fine_pruning", "oracle_retrain"}
+    assert saved["kavach_template_retrain"]["poison_removed"] >= saved["kavach_filter_retrain"]["poison_removed"]
     tg = saved["kavach_targeted_retrain"]
     # 4 toy classes and a loose threshold make the flag enrichment marginal, so the pass may abstain;
     # target inference itself is covered by test_infer_target_from_flag_concentration
@@ -139,6 +143,38 @@ def test_summary_over_seeds(tmp_path):
     assert not list(tmp_path.glob("*.tmp"))
 
 
+@pytest.mark.parametrize("attack,rate", [("blend", 0.1), ("sig", 0.5)])
+def test_template_recovers_additive_trigger(data, attack, rate):
+    """The first pass found only some of the poison; the estimated trigger finds the rest."""
+    from kavach.bench.detect import template_scores
+    x, y = data.x_train, data.y_train
+    t, c = trusted_split(y, 0.2)
+    cal, fit = t[::2], t[1::2]
+    xp, yp, idx = poison(x[c], y[c], Attack(attack, target=0, rate=rate))
+    flagged = np.zeros(len(yp), bool)
+    flagged[idx[::3]] = True                                  # a third of the poison was flagged
+    flagged[np.where(yp != 0)[0][::40]] = True                # plus some clean flags elsewhere
+    tm = template_scores(xp, yp, flagged, 4, x[fit], x[cal], y[cal])
+    assert tm["applied"] and tm["target"] == 0
+    missed = np.setdiff1d(idx, idx[::3])
+    assert (tm["p_value"][missed] < 0.05).mean() > 0.9
+    clean_t = np.setdiff1d(np.where(yp == 0)[0], idx)
+    assert (tm["p_value"][clean_t] < 0.05).mean() < 0.2
+    assert (tm["p_value"][yp != 0] == 1).all()                # only the target class is scored
+
+
+def test_template_abstains_without_shared_trigger(data):
+    from kavach.bench.detect import template_scores
+    x, y = data.x_train, data.y_train
+    t, c = trusted_split(y, 0.2)
+    cal, fit = t[::2], t[1::2]
+    xc, yc = x[c], y[c]
+    flagged = np.zeros(len(yc), bool)
+    flagged[np.where(yc == 1)[0][::3]] = True                 # flags concentrate in class 1, no trigger
+    tm = template_scores(xc, yc, flagged, 4, x[fit], x[cal], y[cal])
+    assert tm["target"] == 1 and not tm["applied"] and (tm["p_value"] == 1).all()
+
+
 def test_infer_target_from_flag_concentration():
     from kavach.bench.repair import infer_target
     y = np.repeat(np.arange(5), 200)
@@ -147,3 +183,6 @@ def test_infer_target_from_flag_concentration():
     assert infer_target(flagged, y, 5)[0] is None
     flagged[200:300] = True                    # class 1 is heavily flagged
     assert infer_target(flagged, y, 5)[0] == 1
+
+def test_target_class_names_runs_apart():
+    assert BenchConfig(seed=1).sid == "_s1" and BenchConfig(seed=1, target=3).sid == "_s1_t3"

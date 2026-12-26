@@ -16,7 +16,7 @@ import numpy as np
 from kavach.bench.repair import HEADS, METHODS
 from kavach.bench.run import DETECTORS
 
-DETECTOR_HEADS = ("KAVACH", "Spectral Sig.", "Activation Clust.", "STRIP")
+DETECTOR_HEADS = ("KAVACH", "KAVACH + template", "Spectral Sig.", "Activation Clust.", "STRIP")
 
 
 def _load(results_dir: str) -> tuple[dict, dict]:
@@ -28,10 +28,12 @@ def _load(results_dir: str) -> tuple[dict, dict]:
         c = r["config"]
         group = rep if os.path.basename(p).startswith("repair_") else det
         seeds = group.setdefault((c["dataset"], c["attack"]), {})
-        if c["seed"] in seeds:
-            raise ValueError(f"two results for {c['dataset']}/{c['attack']} seed {c['seed']} in {results_dir}; "
+        run = (c["seed"], c.get("target", 0))     # a repetition: seed, and the target class
+        if run in seeds:
+            raise ValueError(f"two results for {c['dataset']}/{c['attack']} seed {c['seed']} target {run[1]} in "
+                             f"{results_dir}; "
                              "keep different architectures in separate folders")
-        seeds[c["seed"]] = r
+        seeds[run] = r
     return det, rep
 
 
@@ -58,13 +60,13 @@ def _table(head: list[str], rows: list[list[str]]) -> str:
 
 def detection_summary(det: dict) -> str:
     def auroc(d):
-        return lambda r: r["detectors"][d]["auroc"]
+        return lambda r: r["detectors"].get(d, {}).get("auroc")
     rows = []
     for (ds, a), runs in sorted(det.items()):
         cells = [mean_std([v for v in map(auroc(d), runs.values()) if v is not None]) for d in DETECTORS]
         rows.append([ds, a, str(len(runs)), *cells])
     overall = [_overall(det, auroc(d)) for d in DETECTORS]
-    rows.append(["**mean**", "all", str(min(map(len, overall))), *map(mean_std, overall)])
+    rows.append(["**mean**", "all", str(max(map(len, overall))), *map(mean_std, overall)])
     return _table(["dataset", "attack", "seeds", *DETECTOR_HEADS], rows)
 
 

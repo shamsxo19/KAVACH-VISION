@@ -9,6 +9,15 @@ the trusted model) and a *calibration* part (never seen by that model):
   * each statistic becomes an empirical p-value against the calibration part, and the score is
     -log10 of the Bonferroni-combined p-value.
 
+KAVACH trigger template (second stage, ``template_scores``): additive triggers such as Blend (a
+pattern mixed into the whole image) or SIG (a sinusoid added to it) carry neither a wrong label
+nor a local hotspot. The images the first stage flags in the inferred target class do carry the
+trigger, though, so their mean fine-detail residual, minus that of trusted images, estimates it.
+Every target-class image is then scored by its projection on that template, as an empirical p-value
+against trusted calibration images. A split-half check guards it: the template from one half of the
+flagged images must recognise the other half, otherwise nothing is scored (e.g. WaNet's warp is
+not an additive pattern).
+
 Baselines (they use the *victim* model, trained on the poisoned data):
   * Spectral Signatures (Tran et al., NeurIPS 2018): per class, squared projection of centred
     penultimate features on the top singular vector;
@@ -55,6 +64,68 @@ def kavach_scores(x: np.ndarray, y: np.ndarray, trusted_model, x_cal: np.ndarray
     score = -np.log10(p_comb) + 1e-3 * (s_label + np.tanh(s_hot / 10))
     return {"score": score, "label_stat": s_label, "hotspot_stat": s_hot,
             "hotspots": [h.__dict__ for h in hotspots], "p_value": p_comb}
+
+
+def infer_target(flagged: np.ndarray, y: np.ndarray, num_classes: int, enrich_min: float = 3.0,
+                 min_flags: int = 10) -> tuple[int | None, dict]:
+    """The attacker's target class, from where the flags concentrate (no ground truth used)."""
+    n = np.bincount(y, minlength=num_classes).astype(float)
+    f = np.bincount(y[flagged], minlength=num_classes).astype(float)
+    rate = np.where(n > 0, f / np.maximum(n, 1), 0.0)
+    c = int(np.argmax(rate))
+    med = float(np.median(rate[n > 0]))
+    enrich = rate[c] / max(med, 1e-6)
+    ok = f[c] >= min_flags and enrich >= enrich_min
+    return (c if ok else None), {"candidate": c, "flag_rate": round(float(rate[c]), 4),
+                                 "median_flag_rate": round(med, 4), "enrichment": round(float(enrich), 2)}
+
+
+def highpass(x: np.ndarray, sigma: float = 2.0, chunk: int = 2048) -> np.ndarray:
+    """Fine-detail residual ``x - Gaussian(x)`` of uint8 NHWC images, flattened (float32, 0-255 scale)."""
+    from scipy.ndimage import gaussian_filter
+    out = np.empty((len(x), int(np.prod(x.shape[1:]))), np.float32)
+    for k in range(0, len(x), chunk):
+        xb = x[k:k + chunk].astype(np.float32)
+        out[k:k + chunk] = (xb - gaussian_filter(xb, (0, sigma, sigma, 0), mode="reflect")).reshape(len(xb), -1)
+    return out
+
+
+def template_scores(x: np.ndarray, y: np.ndarray, flagged: np.ndarray, num_classes: int, x_ref: np.ndarray,
+                    x_cal: np.ndarray, y_cal: np.ndarray, seed: int = 0, gate_p: float = 0.05,
+                    min_flags: int = 20, min_cal: int = 50) -> dict:
+    """Second-stage p-values from an estimated additive trigger (see the module docstring).
+
+    ``flagged``: first-stage flags; ``x_ref``: trusted images that estimate the clean mean residual;
+    ``x_cal`` / ``y_cal``: trusted calibration images (never used to estimate the template). Samples
+    outside the target class, or every sample if the check fails, get p = 1.
+    """
+    p = np.ones(len(x))
+    target, tinfo = infer_target(flagged, y, num_classes)
+    info = {"target": target, **tinfo, "applied": False}
+    if target is None:
+        return {"p_value": p, **info, "reason": "no target class stands out"}
+    idx = np.where(y == target)[0]
+    fl = np.where(flagged[idx])[0]                       # positions inside idx
+    if len(fl) < min_flags:
+        return {"p_value": p, **info, "reason": f"only {len(fl)} flags in the target class"}
+    R = highpass(x[idx])
+    mu = highpass(x_ref).mean(0)
+    cal = x_cal[y_cal == target] if (y_cal == target).sum() >= min_cal else x_cal
+    C = highpass(cal)
+
+    def pv(d, rows):
+        d = d / (np.linalg.norm(d) + 1e-12)
+        return _pvalue(rows @ d, C @ d)
+    half = np.random.default_rng(seed).permutation(fl)
+    a, b = half[: len(half) // 2], half[len(half) // 2:]
+    held = np.concatenate([pv(R[a].mean(0) - mu, R[b]), pv(R[b].mean(0) - mu, R[a])])
+    info["split_half_median_p"] = round(float(np.median(held)), 5)
+    info["calibration"] = "target class" if len(cal) < len(x_cal) else "all classes"
+    if np.median(held) >= gate_p:
+        return {"p_value": p, **info, "reason": "the template does not recognise held-out flagged images"}
+    p[idx] = pv(R[fl].mean(0) - mu, R)
+    info["applied"] = True
+    return {"p_value": p, **info}
 
 
 def _hf(x: np.ndarray, chunk: int = 4096) -> np.ndarray:

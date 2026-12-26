@@ -25,7 +25,7 @@ from kavach.bench.attacks import Attack, poison, triggered_test_set
 from kavach.bench.data import load, trusted_split
 from kavach.bench.train import accuracy, device_auto, predict, train_model
 
-DETECTORS = ("kavach", "spectral_signatures", "activation_clustering", "strip")
+DETECTORS = ("kavach", "kavach_template", "spectral_signatures", "activation_clustering", "strip")
 
 
 @dataclass
@@ -47,6 +47,11 @@ class BenchConfig:
     out_dir: str = "bench_results"
     device: str | None = None
     strip_n: int = 8
+
+    @property
+    def sid(self) -> str:
+        """Seed suffix of result and model names; a non-default target class is added (``_t3``)."""
+        return f"_s{self.seed}" + (f"_t{self.target}" if self.target else "")
 
 
 def tpr_at_fpr(labels: np.ndarray, scores: np.ndarray, fpr: float) -> float:
@@ -92,7 +97,7 @@ def _trusted_model(cfg: BenchConfig, x, y, num_classes, log):
 
 def _victim_model(cfg: BenchConfig, xp, yp, num_classes, log):
     log("  victim model (trained on the poisoned set) ...")
-    return cached_model(cfg, f"victim_{cfg.dataset}_{cfg.attack}_r{cfg.rate}_{cfg.arch}_e{cfg.epochs}_s{cfg.seed}"
+    return cached_model(cfg, f"victim_{cfg.dataset}_{cfg.attack}_r{cfg.rate}_{cfg.arch}_e{cfg.epochs}{cfg.sid}"
                         f"_n{len(xp)}", xp, yp, num_classes, log)
 
 
@@ -172,6 +177,14 @@ def run_one(cfg: BenchConfig, log=print, data=None) -> dict:
                          "label_only_auroc": score(labels, kv["label_stat"])["auroc"],
                          "hotspot_only_auroc": score(labels, kv["hotspot_stat"])["auroc"],
                          "hotspots": kv["hotspots"]}
+    # second stage: estimated additive trigger in the inferred target class (first-stage flags p < 0.05);
+    # three statistics, so the Bonferroni factor becomes 3: min(1.5 * p_comb, 3 * p_template)
+    t = time.time()
+    tm = detect.template_scores(xp, yp, kv["p_value"] < 0.05, data.num_classes, P.x_fit, x_cal, y_cal, seed=cfg.seed)
+    p3 = np.minimum(1.0, np.minimum(1.5 * kv["p_value"], 3 * tm["p_value"]))
+    timing["kavach_template"] = time.time() - t + timing["kavach"]
+    results["kavach_template"] = {**score(labels, -np.log10(p3) + 1e-3 * kv["score"]),
+                                  **{k: v for k, v in tm.items() if k != "p_value"}}
     t = time.time()
     feats = detect.victim_features(victim, xp, cfg.dataset)
     results["spectral_signatures"] = score(labels, detect.spectral_signatures(feats, yp))
@@ -193,7 +206,7 @@ def run_one(cfg: BenchConfig, log=print, data=None) -> dict:
            "timing_s": {k: round(v, 2) for k, v in timing.items()},
            "total_time_s": round(time.time() - t0, 1),
            "environment": {"device": device, "python": platform.python_version()}}
-    path = os.path.join(cfg.out_dir, f"{cfg.dataset}_{cfg.attack}_{cfg.arch}_s{cfg.seed}.json")
+    path = os.path.join(cfg.out_dir, f"{cfg.dataset}_{cfg.attack}_{cfg.arch}{cfg.sid}.json")
     write_json(path, out)
     out["path"] = path
     return out
@@ -207,11 +220,11 @@ def results_table(paths: list[str]) -> str:
         c = r["config"]
         cells = []
         for d in DETECTORS:
-            m = r["detectors"][d]
-            cells.append(f"{m['auroc']:.3f} / {m['tpr_at_5pct_fpr']:.2f}" if m["auroc"] is not None else "–")
-        rows.append(f"| {c['dataset']} | {c['attack']} | {c['seed']} | {r['victim']['clean_accuracy']:.3f} | "
+            m = r["detectors"].get(d, {})
+            cells.append(f"{m['auroc']:.3f} / {m['tpr_at_5pct_fpr']:.2f}" if m.get("auroc") is not None else "–")
+        rows.append(f"| {c['dataset']} | {c['attack']} | {c['seed']}{f" (target {c['target']})" if c.get('target') else ''} | {r['victim']['clean_accuracy']:.3f} | "
                     f"{r['victim']['attack_success_rate']:.3f} | " + " | ".join(cells) + " |")
-    head = ("| dataset | attack | seed | victim acc | ASR | KAVACH | Spectral Sig. | Activation Clust. | STRIP |\n"
-            "|---|---|---|---|---|---|---|---|---|")
+    head = ("| dataset | attack | seed | victim acc | ASR | KAVACH | KAVACH + template | Spectral Sig. | "
+            "Activation Clust. | STRIP |\n|---|---|---|---|---|---|---|---|---|---|")
     return (head + "\n" + "\n".join(rows) + "\n\nCells: AUROC / TPR at 5% FPR for detecting the poisoned "
             "training samples (higher is better).")
